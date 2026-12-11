@@ -13,3 +13,5 @@ models/
 calibration.json
 
 deploy.cmd
+
+pyrefly.toml

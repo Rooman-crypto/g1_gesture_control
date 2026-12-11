@@ -13,6 +13,10 @@ Two modes:
          the keyframes in SIM_GESTURES below (the sim has no premade moves).
          For unitree_mujoco only (domain 1, lo).
 
+  TELEOP python3 g1_player.py --teleop
+         Sim only: the arms copy yours (camera: body_gestures.py --teleop).
+         Speed-limited; arms that are not tracked go back to rest.
+
   ROBOT  python3 g1_player.py --robot enp2s0
          Uses Unitree's premade arm actions (G1ArmActionClient) on domain 0 and
          the given network interface. The robot's own controller keeps
@@ -23,6 +27,7 @@ motor, legs included, and take over from the balance controller.
 """
 
 import argparse
+import json
 import math
 import socket
 import threading
@@ -37,6 +42,8 @@ from unitree_sdk2py.g1.arm.g1_arm_action_client import G1ArmActionClient, action
 from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
+
+TELEOP_PREFIX = "T "  # UDP messages starting with this carry arm angles (JSON)
 
 # Same ids as Unitree's G1 arm action list, so you can type a number too.
 NAME_BY_ID = {
@@ -109,9 +116,16 @@ def udp_listener(player, port):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", port))
     print(f"Listening for gestures on UDP port {port}")
+    warned = False
     while True:
-        data, _ = sock.recvfrom(1024)
-        trigger.on_label(to_gesture_name(data.decode("utf-8", "ignore")))
+        data, _ = sock.recvfrom(4096)
+        text = data.decode("utf-8", "ignore")
+        if text.startswith(TELEOP_PREFIX):
+            if not warned:
+                print("Got arm angles - start the player with --teleop for teleoperation")
+                warned = True
+            continue
+        trigger.on_label(to_gesture_name(text))
 
 
 def terminal_input(player):
@@ -263,6 +277,74 @@ class GesturePlayer:
             return self.pose
 
 
+# --- Teleoperation: follow the arm angles sent by body_gestures.py --teleop ----
+
+TELEOP_SPEED = 3.0    # rad/s: the fastest any arm joint may move (also limits jumps)
+REST_SPEED = 1.0      # rad/s: speed when going back to rest
+LOST_SEC = 0.5        # no angles for this long = tracking lost -> arms go to rest
+
+
+class TeleopFollower:
+    """Moves the arms towards the latest received angles, never faster than
+    TELEOP_SPEED. An arm that is not tracked (or no messages at all) goes
+    slowly back to rest."""
+
+    def __init__(self, start_pose):
+        self.lock = threading.Lock()
+        self.pose = list(start_pose)
+        self.targets = {"L": None, "R": None}  # [pitch, roll, yaw, elbow] or None
+        self.last_msg = 0.0
+        self.last_step = None
+        self.tracking = {"L": False, "R": False}
+
+    def on_message(self, text):
+        """text = JSON like {"L": [p, r, y, e] or null, "R": ...}"""
+        try:
+            data = json.loads(text)
+            targets = {s: (list(map(float, data[s]))[:4] if data.get(s) else None)
+                       for s in ("L", "R")}
+        except (ValueError, TypeError, KeyError):
+            return
+        with self.lock:
+            self.targets = targets
+            self.last_msg = time.monotonic()
+
+    def step(self, now):
+        with self.lock:
+            # dt capped at 2 control ticks: even after a stall the arms can't jump
+            dt = 0.0 if self.last_step is None else min(now - self.last_step, 2 * CONTROL_DT)
+            self.last_step = now
+            fresh = time.monotonic() - self.last_msg < LOST_SEC
+            for side, offset in (("L", 0), ("R", 7)):
+                target = self.targets[side] if fresh else None
+                tracking = target is not None
+                if tracking != self.tracking[side]:
+                    self.tracking[side] = tracking
+                    arm_name = "left" if side == "L" else "right"
+                    print(f"{arm_name} arm: {'following you' if tracking else 'lost - back to rest'}")
+                goal = (target + [0.0, 0.0, 0.0]) if tracking else REST_POSE[offset:offset + 7]
+                max_step = (TELEOP_SPEED if tracking else REST_SPEED) * dt
+                for i in range(7):
+                    q = self.pose[offset + i]
+                    self.pose[offset + i] = q + max(-max_step, min(max_step, goal[i] - q))
+            return list(self.pose)
+
+
+def teleop_listener(follower, port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("0.0.0.0", port))
+    print(f"Teleop: listening for arm angles on UDP port {port}")
+    warned = False
+    while True:
+        data, _ = sock.recvfrom(4096)
+        text = data.decode("utf-8", "ignore")
+        if text.startswith(TELEOP_PREFIX):
+            follower.on_message(text[len(TELEOP_PREFIX):])
+        elif not warned:
+            print("Got a gesture name - start the camera with --teleop for teleoperation")
+            warned = True
+
+
 def run_sim(args):
     ChannelFactoryInitialize(args.domain, args.iface)
 
@@ -291,8 +373,12 @@ def run_sim(args):
         start_q = [0.0] * NUM_MOTORS
         mode_machine = 0
 
-    player = GesturePlayer(start_q[ARM_START:])
-    start_inputs(player, args.port)
+    if args.teleop:
+        player = TeleopFollower(start_q[ARM_START:])
+        threading.Thread(target=teleop_listener, args=(player, args.port), daemon=True).start()
+    else:
+        player = GesturePlayer(start_q[ARM_START:])
+        start_inputs(player, args.port)
 
     cmd = unitree_hg_msg_dds__LowCmd_()
     crc = CRC()
@@ -402,12 +488,16 @@ def main():
                         help="use the REAL robot through this network interface (e.g. enp2s0)")
     parser.add_argument("--all", action="store_true",
                         help="robot mode: enable all 16 actions, not just the basic ones")
+    parser.add_argument("--teleop", action="store_true",
+                        help="sim mode: copy your arms (camera: body_gestures.py --teleop)")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
     parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
     parser.add_argument("--port", type=int, default=9870, help="UDP port to listen on")
     args = parser.parse_args()
 
     try:
+        if args.robot and args.teleop:
+            parser.error("teleoperation of the real robot is not ready yet - sim only")
         if args.robot:
             run_robot(args)
         else:

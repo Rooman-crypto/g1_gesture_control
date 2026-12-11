@@ -10,6 +10,7 @@ not the side of the screen.
     python body_gestures.py --sim    also send them to g1_player.py (sim or robot)
                                      running on the same computer
                                      (add --sim-host IP if the player runs elsewhere)
+    python body_gestures.py --teleop the robot copies your arms (player: g1_player.py --teleop)
     --camera 1                       use another camera
     --width 1920 --height 1080       ask the camera for another image size
 """
@@ -27,6 +28,10 @@ from collections import deque
 
 import cv2
 import mediapipe as mp
+
+from teleop import Teleop
+
+TELEOP_PREFIX = "T "  # must match g1_player.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW = "g1_gesture_control"
@@ -565,12 +570,20 @@ def main():
     parser.add_argument("--fps", type=int, default=60, help="camera frames per second")
     parser.add_argument("--model", choices=["lite", "full", "heavy"], default="full",
                         help="pose model: lite = fastest, full = default, heavy = most accurate")
+    parser.add_argument("--teleop", action="store_true",
+                        help="send your arm angles so the robot copies you "
+                             "(player: g1_player.py --teleop)")
+    parser.add_argument("--mirror", action="store_true",
+                        help="teleop: robot mirrors you (your left arm moves its right arm)")
     args = parser.parse_args()
 
     sock = None
-    if args.sim:
+    if args.sim or args.teleop:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        print(f"Sending gestures to {args.sim_host}:{args.sim_port}")
+        what = "arm angles (teleop)" if args.teleop else "gestures"
+        print(f"Sending {what} to {args.sim_host}:{args.sim_port}")
+    tele = Teleop(mirror_arms=args.mirror) if args.teleop else None
+    angles = {"L": None, "R": None}
 
     options = mp.tasks.vision.PoseLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=model_path(args.model)),
@@ -648,6 +661,7 @@ def main():
 
             f = None
             lm = None
+            world = None
             if result.pose_landmarks:
                 lm = result.pose_landmarks[0]
                 world = result.pose_world_landmarks[0] if result.pose_world_landmarks else None
@@ -673,7 +687,14 @@ def main():
             # Keep telling the player what we see (also "none" etc.), a few
             # times a second. The player decides when to start a gesture, so
             # nothing is lost if it was busy or a message got lost.
-            if sock is not None and (stable != last_sent_label or now - last_sent >= SEND_EVERY):
+            if tele is not None:
+                # Teleoperation: send the arm angles every frame instead of gestures.
+                angles = tele.update(lm, world, now)
+                msg = TELEOP_PREFIX + json.dumps(
+                    {s: (None if a is None else [round(v, 4) for v in a])
+                     for s, a in angles.items()})
+                sock.sendto(msg.encode("utf-8"), (args.sim_host, args.sim_port))
+            elif sock is not None and (stable != last_sent_label or now - last_sent >= SEND_EVERY):
                 sock.sendto(stable.encode("utf-8"), (args.sim_host, args.sim_port))
                 last_sent, last_sent_label = now, stable
 
@@ -689,6 +710,13 @@ def main():
             k = h / 480  # text positions grow with the image, like the text
             if calib_text is not None:
                 put(frame, calib_text, (int(20 * k), int(50 * k)), 0.8, (0, 165, 255), 2)
+            elif tele is not None:
+                # Robot arm angles in degrees: pitch roll yaw elbow (-- = not tracked)
+                def fmt(a):
+                    return "--" if a is None else " ".join(f"{math.degrees(v):+4.0f}" for v in a)
+                put(frame, "TELEOP", (int(20 * k), int(50 * k)), 1.2, (0, 255, 0), 3)
+                put(frame, f"robot L {fmt(angles['L'])} | R {fmt(angles['R'])}  "
+                    "(pitch roll yaw elbow, deg)", (int(170 * k), int(45 * k)), 0.55)
             else:
                 put(frame, stable, (int(20 * k), int(50 * k)), 1.2, (0, 255, 255), 3)
             # camera fps = what the webcam delivers, processed = what we keep up with.

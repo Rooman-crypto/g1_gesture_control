@@ -4,6 +4,7 @@ Show an arm gesture to the webcam, the Unitree G1 does it.
 
 - `body_gestures.py` – webcam + MediaPipe, recognises the gesture
 - `g1_player.py` – makes the G1 do it (sim or real robot, needs `unitree_sdk2py`)
+- `teleop.py` – turns your arm keypoints into G1 joint angles (for `--teleop`)
 
 ## Setup (once, on Linux)
 
@@ -25,6 +26,13 @@ Terminal 2 – the camera:
 
 ```
 .venv/bin/python body_gestures.py --sim
+```
+
+Teleoperation (sim only) – the robot copies your arms:
+
+```
+python3 g1_player.py --teleop                        # player
+python body_gestures.py --teleop --sim-host <VM IP>  # camera; add --mirror to mirror you
 ```
 
 In the camera window: `c` calibrate, `f` fullscreen, `q` quit.
