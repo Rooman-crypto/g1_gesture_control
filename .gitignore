@@ -1,20 +1,11 @@
-# Python environments (made per computer: .venv311 on Windows, .venv on Linux)
-.venv311/
-.venv/
+.venv*/
 __pycache__/
 *.pyc
 
-# Downloaded MediaPipe models: big binary files, the scripts download them
-# into models/ again automatically when they are missing.
+# MediaPipe models, downloaded again when missing
 models/
 *.part
 
-# Calibration belongs to one camera position on one computer.
+# Calibration: one person, one camera position
 calibration.json
-
-deploy.cmd
-
-pyrefly.toml
-# Teleop calibration: one person, one camera position.
 teleop_calibration.json
-

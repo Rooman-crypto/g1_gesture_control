@@ -7,7 +7,7 @@ sent over the network to player.py.
     python camera.py teleop    teleop: the robot copies your arms
 
 The camera finds player.py on the local network by itself. If it doesn't
-(e.g. a firewall), give the player's IP: --host 192.168.1.50
+(e.g. a firewall), give the player's IP: --host 10.0.0.5
 
 In the window: c = calibrate, f = fullscreen, q = quit
                (teleop: c again = cancel calibration, x = delete calibration)

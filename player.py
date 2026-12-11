@@ -2,7 +2,7 @@
 player.py - the robot side of g1_gesture_control. Runs on Linux (needs unitree_sdk2py).
 
     python3 player.py                  the sim (unitree_mujoco, domain 1, lo)
-    python3 player.py --robot enp2s0   the real robot, on this network interface
+    python3 player.py --robot eth0     the real robot, on this network interface
 
 Both play the gestures camera.py sends, and copy your arms while it sends arm
 angles (camera.py teleop) - they switch by themselves. You can also type a
@@ -24,7 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--robot", metavar="IFACE",
-                        help="use the REAL robot through this network interface (e.g. enp2s0)")
+                        help="use the REAL robot through this network interface (e.g. eth0)")
     parser.add_argument("--speed", type=float, default=TELEOP_SPEED,
                         help=f"teleop: fastest arm joint speed in rad/s (default {TELEOP_SPEED})")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
