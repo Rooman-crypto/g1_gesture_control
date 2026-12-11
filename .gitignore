@@ -18,5 +18,3 @@ pyrefly.toml
 # Teleop calibration: one person, one camera position.
 teleop_calibration.json
 
-# Remembered settings (player IP) of this computer.
-settings.json

@@ -4,6 +4,7 @@ import socket
 import threading
 import time
 
+from .discovery import announce
 from .gestures import NAME_BY_ID, TELEOP_PREFIX, to_gesture_name
 
 PENDING_SEC = 3.0  # a gesture seen while busy is still played if the robot is free within this time
@@ -92,4 +93,5 @@ def terminal_input(player):
 
 def start_inputs(player, port):
     threading.Thread(target=udp_listener, args=(player, port), daemon=True).start()
+    threading.Thread(target=announce, daemon=True).start()  # so the camera finds us
     threading.Thread(target=terminal_input, args=(player,), daemon=True).start()

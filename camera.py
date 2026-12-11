@@ -3,10 +3,11 @@ camera.py - the webcam side of g1_gesture_control (Windows or Linux).
 Webcam -> MediaPipe Pose (33 body keypoints) -> a gesture, or your arm angles,
 sent over the network to player.py.
 
-    python camera.py                      gestures: show a gesture, the robot does it
-    python camera.py teleop               teleop: the robot copies your arms (sim only)
-    python camera.py --host 192.168.1.50  the IP of the computer running player.py;
-                                          remembered (settings.json), give it once
+    python camera.py           gestures: show a gesture, the robot does it
+    python camera.py teleop    teleop: the robot copies your arms
+
+The camera finds player.py on the local network by itself. If it doesn't
+(e.g. a firewall), give the player's IP: --host 192.168.1.50
 
 In the window: c = calibrate, f = fullscreen, q = quit
                (teleop: c again = cancel calibration, x = delete calibration)
@@ -21,9 +22,9 @@ import time
 
 import cv2
 
-from g1 import settings
 from g1.calibration import calib, Calibrator, CALIB_PATH
 from g1.detector import GestureDetector, measure, SEND_EVERY
+from g1.discovery import PlayerFinder
 from g1.gestures import GESTURES, TELEOP_PREFIX, DEFAULT_PORT
 from g1.landmarks import VIS_MIN, R_WRIST, L_WRIST
 from g1.teleop import Teleop, CALIB_PATH as TELEOP_CALIB_PATH
@@ -38,7 +39,8 @@ def parse_args():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", nargs="?", choices=["gestures", "teleop"], default="gestures",
                         help="gestures (default) or teleop")
-    parser.add_argument("--host", help="IP of the computer running player.py (remembered)")
+    parser.add_argument("--host", help="IP of the computer running player.py "
+                                       "(only needed if it isn't found by itself)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port of the player")
     parser.add_argument("--mirror", action="store_true",
                         help="teleop: robot mirrors you (your left arm moves its right arm)")
@@ -52,16 +54,32 @@ def parse_args():
     return parser.parse_args()
 
 
-def player_host(args):
-    """--host if given (and remember it), else the remembered one, else this computer."""
-    saved = settings.load()
-    if args.host:
-        if saved.get("host") != args.host:
-            saved["host"] = args.host
-            settings.save(saved)
-            print(f"Remembered player IP {args.host} (in {settings.SETTINGS_PATH})")
-        return args.host
-    return saved.get("host", "127.0.0.1")
+class PlayerAddress:
+    """Where to send: --host if given, else the one player that announced itself.
+    Two or more players on the network: send to none of them (which robot would
+    move?) until --host says which one."""
+
+    def __init__(self, host, port):
+        self.host, self.port = host, port
+        self.finder = None if host else PlayerFinder()
+        self.last = "start"
+
+    def get(self):
+        """(ip, port) or None, and a short text for the screen."""
+        if self.host:
+            address, text = (self.host, self.port), f"player {self.host}"
+        else:
+            found = self.finder.players()
+            if len(found) == 1:
+                address, text = (found[0], self.port), f"player {found[0]}"
+            elif found:
+                address, text = None, f"{len(found)} players found ({', '.join(found)}) - use --host"
+            else:
+                address, text = None, "looking for player.py..."
+        if text != self.last:
+            print(text)
+            self.last = text
+        return address, text
 
 
 def fmt_angles(a):
@@ -91,9 +109,9 @@ def draw_screen(frame, lm, f, raw, top_text, top_color, lines):
 def main():
     args = parse_args()
     teleop_mode = args.mode == "teleop"
-    address = (player_host(args), args.port)
+    player = PlayerAddress(args.host, args.port)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    print(f"Mode: {args.mode}. Sending to player.py at {address[0]}:{address[1]}")
+    print(f"Mode: {args.mode}")
 
     tele = Teleop(mirror_arms=args.mirror) if teleop_mode else None
     if tele is not None and tele.calib:
@@ -137,6 +155,7 @@ def main():
             f = measure(lm, world, w, h)
             draw_body(frame, lm)
         stable, raw = detector.update(f, now)
+        address, player_text = player.get()
 
         calib_text = None
         if teleop_mode:
@@ -148,7 +167,8 @@ def main():
                     calibrator = None
             msg = TELEOP_PREFIX + json.dumps(
                 {s: (None if a is None else [round(v, 4) for v in a]) for s, a in angles.items()})
-            sock.sendto(msg.encode("utf-8"), address)
+            if address:
+                sock.sendto(msg.encode("utf-8"), address)
             top_text = calib_text or "TELEOP"
             extra = [f"robot L {fmt_angles(angles['L'])} | R {fmt_angles(angles['R'])}"
                      "  (pitch roll yaw elbow, deg)"]
@@ -168,7 +188,7 @@ def main():
             # Keep telling the player what we see (also "none" etc.), a few times
             # a second. The player decides when to start a gesture, so nothing is
             # lost if it was busy or a message got lost.
-            if stable != last_sent_label or now - last_sent >= SEND_EVERY:
+            if address and (stable != last_sent_label or now - last_sent >= SEND_EVERY):
                 sock.sendto(stable.encode("utf-8"), address)
                 last_sent, last_sent_label = now, stable
             top_text = calib_text or stable
@@ -180,7 +200,7 @@ def main():
         info = (f"camera {camera.fps:.0f} fps | processed {finder.fps:.0f} fps | "
                 f"{args.model} model {finder.detect_ms:.0f} ms{hint}")
         color = (0, 165, 255) if calib_text else (0, 255, 0) if teleop_mode else (0, 255, 255)
-        lines = [info, f"{status} | c = calibrate, f = fullscreen, q = quit"] + extra
+        lines = [f"{player_text} | {info}", f"{status} | c = calibrate, f = fullscreen, q = quit"] + extra
         shown = draw_screen(frame, lm, f, raw, top_text, color, lines)
         cv2.imshow(WINDOW, shown)
 

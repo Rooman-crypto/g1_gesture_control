@@ -2,6 +2,8 @@
 
 TELEOP_PREFIX = "T "  # UDP messages starting with this carry arm angles (JSON)
 DEFAULT_PORT = 9870   # UDP port the player listens on
+DISCOVERY_PORT = 9871  # the player announces itself here, so the camera finds it
+BEACON = "G1_PLAYER"   # ... with this message, once a second, to the local network
 
 # The gestures we can recognise, with the same ids as the G1 arm action list.
 GESTURES = {
