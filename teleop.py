@@ -235,7 +235,7 @@ class Teleop:
 CALIB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "teleop_calibration.json")
 READY_SEC = 3.0   # countdown before each pose
 HOLD_SEC = 1.5    # how long each pose is measured
-SCALE_RANGE = (0.6, 1.6)  # a fitted scale outside this is surely a bad measurement
+SCALE_RANGE = (0.5, 2.5)  # a fitted scale outside this is surely a bad measurement
 JOINTS = ("pitch", "roll", "yaw", "elbow")
 
 # The 3 poses: (name, instruction, upper arm and forearm direction per arm).
@@ -249,10 +249,11 @@ POSES = [
      {"L": ((0, 1, 0), (0, 0, 1)), "R": ((0, -1, 0), (0, 0, 1))}),
 ]
 # Which poses say something about each joint. Pitch can't be measured with the
-# arm sideways (goalpost); yaw is only defined with a bent elbow (goalpost) -
-# one pose, so yaw gets an offset only.
+# arm sideways (goalpost). Yaw is not calibrated: it is only defined with a bent
+# elbow, and then its value depends on the (held) pitch, so one pose can't fix it.
 USE = {"pitch": ("rest", "forward"), "roll": ("rest", "forward", "goalpost"),
-       "yaw": ("goalpost",), "elbow": ("rest", "forward", "goalpost")}
+       "yaw": (), "elbow": ("rest", "forward", "goalpost")}
+MIN_SAMPLES = 10  # frames an arm must be seen during a pose to measure it
 
 
 def ideal_angles(side, pose_name):
@@ -278,17 +279,35 @@ def fit_line(measured, target):
 
 
 def make_calibration(measured):
-    """measured = {pose_name: {"L": angles, "R": angles}} -> calibration dict
-    {"L": [[scale, offset] x 4], "R": ...}."""
+    """measured = {pose_name: {"L": angles or None, "R": ...}} -> calibration
+    dict {"L": [[scale, offset] x 4], "R": ...}. An arm that wasn't seen in a
+    pose uses the other arm's measurement there (mirrored)."""
+    def get(name, side):
+        a = measured[name].get(side)
+        if a is None:
+            other = measured[name].get("R" if side == "L" else "L")
+            a = None if other is None else mirror(other)
+        return a
+
     calib = {}
     for side in ("L", "R"):
         calib[side] = []
         for j, joint in enumerate(JOINTS):
-            names = USE[joint]
-            m = [measured[n][side][j] for n in names]
+            names = [n for n in USE[joint] if get(n, side) is not None]
+            if not names:
+                calib[side].append([1.0, 0.0])
+                continue
+            m = [get(n, side)[j] for n in names]
             t = [ideal_angles(side, n)[j] for n in names]
             calib[side].append(list(fit_line(m, t)))
     return calib
+
+
+def describe(calib):
+    """One line per arm for the terminal, e.g. 'pitch x1.10 +5deg'."""
+    return [f"  {side}: " + ", ".join(f"{j} x{s:.2f} {math.degrees(o):+.0f}deg"
+                                      for j, (s, o) in zip(JOINTS, calib[side]))
+            for side in ("L", "R")]
 
 
 def apply_calibration(calib, side, angles):
@@ -312,15 +331,19 @@ def save_calibration(calib):
 
 
 def check_pose(pose_name, side, a):
-    """Rough check that the person really did the pose. Returns a problem or None."""
-    p, r, y, e = a
+    """Rough check that the person really did the pose (loose: the camera is
+    allowed to be quite wrong, that's what we calibrate). Problem text or None."""
+    p, r, y, e = (math.degrees(v) for v in a)
     out = r if side == "L" else -r  # + = arm out to the side
-    if pose_name == "rest" and abs(p) > 0.8:
-        return "arms were not down, again"
-    if pose_name == "forward" and not -2.4 < p < -0.7:
-        return "arms were not forward, again"
-    if pose_name == "goalpost" and (out < 0.7 or e > 1.0):
-        return "upper arms not sideways or elbows not bent, again"
+    arm = "left" if side == "L" else "right"
+    if pose_name == "rest" and (abs(p) > 50 or out > 50):
+        return f"{arm} arm not down (pitch {p:+.0f}, out {out:+.0f} deg)"
+    if pose_name == "forward" and not -150 < p < -30:
+        return f"{arm} arm not forward (pitch {p:+.0f} deg, should be about -90)"
+    if pose_name == "goalpost" and out < 40:
+        return f"{arm} upper arm not out sideways (out {out:+.0f} deg, should be about 90)"
+    if pose_name == "goalpost" and e > 60:
+        return f"{arm} elbow not bent (elbow {e:+.0f} deg, should be about 0)"
     return None
 
 
@@ -344,9 +367,8 @@ class TeleopCalibrator:
         if elapsed < READY_SEC:
             again = f"  [{self.message}]" if self.message else ""
             return f"{head}  ({math.ceil(READY_SEC - elapsed)}){again}"
-        sm = self.tele.smoothed
-        if sm["L"] is not None and sm["R"] is not None:
-            self.samples.append((list(sm["L"]), list(sm["R"])))
+        sm = self.tele.smoothed  # one arm out of the picture is fine
+        self.samples.append(tuple(None if sm[s] is None else list(sm[s]) for s in ("L", "R")))
         if elapsed < READY_SEC + HOLD_SEC:
             return f"{head}  - hold still..."
 
@@ -364,21 +386,27 @@ class TeleopCalibrator:
             self.tele.calib = calib
             self.done = True
             print(f"Teleop calibration saved to {CALIB_PATH}:")
-            for side in ("L", "R"):
-                print(f"  {side}: " + ", ".join(
-                    f"{j} x{s:.2f} {math.degrees(o):+.0f}deg"
-                    for j, (s, o) in zip(JOINTS, calib[side])))
+            for line in describe(calib):
+                print(line)
         return f"TELEOP CALIBRATION: {problem}" if problem else "TELEOP CALIBRATION: ok"
 
     def finish_step(self, name):
-        if len(self.samples) < 10:
-            return "could not see both arms, again"
         result = {}
         for i, side in enumerate(("L", "R")):
-            a = [statistics.median(s[i][j] for s in self.samples) for j in range(4)]
+            seen = [s[i] for s in self.samples if s[i] is not None]
+            if len(seen) < MIN_SAMPLES:
+                result[side] = None
+                continue
+            a = [statistics.median(v[j] for v in seen) for j in range(4)]
             problem = check_pose(name, side, a)
             if problem:
-                return problem
+                return problem + ", again"
             result[side] = a
+        if result["L"] is None and result["R"] is None:
+            return "could not see your arms (shoulder, elbow and wrist), again"
+        print(f"Teleop calibration, {name}: " + " | ".join(
+            f"{side} " + ("not seen" if a is None else
+                          " ".join(f"{math.degrees(v):+.0f}" for v in a))
+            for side, a in result.items()) + "  (pitch roll yaw elbow, deg)")
         self.measured[name] = result
         return None

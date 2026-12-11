@@ -29,7 +29,7 @@ from collections import deque
 import cv2
 import mediapipe as mp
 
-from teleop import Teleop, TeleopCalibrator
+from teleop import Teleop, TeleopCalibrator, CALIB_PATH as TELEOP_CALIB_PATH, describe
 
 TELEOP_PREFIX = "T "  # must match g1_player.py
 
@@ -583,6 +583,13 @@ def main():
         what = "arm angles (teleop)" if args.teleop else "gestures"
         print(f"Sending {what} to {args.sim_host}:{args.sim_port}")
     tele = Teleop(mirror_arms=args.mirror) if args.teleop else None
+    if tele is not None:
+        if tele.calib:
+            print(f"Loaded teleop calibration from {TELEOP_CALIB_PATH}:")
+            for line in describe(tele.calib):
+                print(line)
+        else:
+            print("Teleop not calibrated - press c in the window (3 poses).")
     angles = {"L": None, "R": None}
 
     options = mp.tasks.vision.PoseLandmarkerOptions(
@@ -729,7 +736,10 @@ def main():
                 f"{args.model} model {detect_ms:.0f} ms{hint}", (int(20 * k), int(85 * k)), 0.55)
             source = calib.source
             if tele is not None:
-                source = "teleop calibrated" if tele.calib else "teleop not calibrated"
+                source = ("teleop calibrated (x = delete)" if tele.calib
+                          else "teleop not calibrated")
+                if calibrator is not None:
+                    source = "c = cancel calibration"
             put(frame, f"{source} | c = calibrate, f = fullscreen, q = quit",
                 (int(20 * k), int(115 * k)), 0.55)
             if f is not None:
@@ -745,6 +755,14 @@ def main():
                 break
             if key == ord("c") and calibrator is None:
                 calibrator = TeleopCalibrator(tele, now) if tele is not None else Calibrator(now)
+            elif key == ord("c") and tele is not None:
+                calibrator = None
+                print("Teleop calibration cancelled")
+            if key == ord("x") and tele is not None and calibrator is None:
+                tele.calib = None
+                if os.path.exists(TELEOP_CALIB_PATH):
+                    os.remove(TELEOP_CALIB_PATH)
+                print("Teleop calibration deleted - using the raw camera angles")
             if key == ord("f"):
                 fullscreen = not fullscreen
                 cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN,
