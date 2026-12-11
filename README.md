@@ -1,0 +1,31 @@
+# g1_gesture_control
+
+Show an arm gesture to the webcam, the Unitree G1 does it.
+
+- `body_gestures.py` – webcam + MediaPipe, recognises the gesture
+- `g1_player.py` – makes the G1 do it (sim or real robot, needs `unitree_sdk2py`)
+
+## Setup (once, on Linux)
+
+```
+python3 -m venv .venv
+.venv/bin/pip install mediapipe opencv-python
+```
+
+## Run
+
+Terminal 1 – the player (start first):
+
+```
+python3 g1_player.py                    # sim (unitree_mujoco running, elastic band on)
+python3 g1_player.py --robot enp2s0     # real robot, your network interface
+```
+
+Terminal 2 – the camera:
+
+```
+.venv/bin/python body_gestures.py --sim
+```
+
+In the camera window: `c` calibrate, `f` fullscreen, `q` quit.
+In the player terminal you can also type a gesture (`list` shows them all).

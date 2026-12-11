@@ -7,7 +7,7 @@ Press q to quit, c to calibrate (3 poses, saved in calibration.json).
 not the side of the screen.
 
     python body_gestures.py          just detect and show gestures
-    python body_gestures.py --sim    also send them to low_level/g1_gesture_player.py
+    python body_gestures.py --sim    also send them to g1_player.py (sim or robot)
                                      running on the same computer
                                      (add --sim-host IP if the player runs elsewhere)
     --camera 1                       use another camera
@@ -554,7 +554,7 @@ def put(frame, text, pos, scale=0.7, color=(255, 255, 255), thick=2):
 def main():
     parser = argparse.ArgumentParser(description="Detect G1 arm gestures from the webcam.")
     parser.add_argument("--sim", action="store_true",
-                        help="send detected gestures to g1_gesture_player.py (sim)")
+                        help="send detected gestures to g1_player.py (sim or robot)")
     parser.add_argument("--sim-host", default="127.0.0.1",
                         help="IP address of the Linux computer running the player")
     parser.add_argument("--sim-port", type=int, default=9870, help="UDP port of the player")

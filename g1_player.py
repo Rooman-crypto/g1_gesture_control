@@ -1,7 +1,6 @@
 """
-g1_gesture_player.py - plays arm gestures on the G1 with unitree_sdk2py.
+g1_player.py - plays arm gestures on the G1 with unitree_sdk2py.
 Runs on the Linux computer (the SDK does not work on Windows).
-Needs g1_arm_poses.py in the same folder.
 
 Gestures come from:
   * body_gestures.py --sim  (UDP, gesture name as text), or
@@ -9,14 +8,15 @@ Gestures come from:
 
 Two modes:
 
-  SIM    python3 g1_gesture_player.py
+  SIM    python3 g1_player.py
          Low level: sends joint targets on "rt/lowcmd" 500 times a second, using
-         the keyframes in g1_arm_poses.py. For unitree_mujoco only (domain 1, lo).
+         the keyframes in SIM_GESTURES below (the sim has no premade moves).
+         For unitree_mujoco only (domain 1, lo).
 
-  ROBOT  python3 g1_gesture_player.py --robot enp2s0
-         Uses Unitree's premade arm actions (G1ArmActionClient), exactly like
-         g1_arm_action_example.py, on domain 0 and the given network interface.
-         The robot's own controller keeps balancing while the arms move.
+  ROBOT  python3 g1_player.py --robot enp2s0
+         Uses Unitree's premade arm actions (G1ArmActionClient) on domain 0 and
+         the given network interface. The robot's own controller keeps
+         balancing while the arms move.
 
 The low-level SIM mode is never used on the real robot: it would command every
 motor, legs included, and take over from the balance controller.
@@ -38,9 +38,7 @@ from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
-from g1_arm_poses import GESTURES, REST_POSE
-
-# Same ids as g1_arm_action_example.py, so you can type a number too.
+# Same ids as Unitree's G1 arm action list, so you can type a number too.
 NAME_BY_ID = {
     0: "release arm", 1: "shake hand", 2: "high five", 3: "hug", 4: "high wave",
     5: "clap", 6: "face wave", 7: "left kiss", 8: "heart", 9: "right heart",
@@ -60,7 +58,7 @@ def to_gesture_name(text):
     return text
 
 
-PENDING_SEC = 3.0  # a gesture seen while busy is still played if the robot frees up within this time
+PENDING_SEC = 3.0  # a gesture seen while busy is still played if the robot is free within this time
 
 
 class CameraTrigger:
@@ -158,6 +156,57 @@ KD = [1, 1, 1, 2, 1, 1,
       1, 1, 1, 1, 1, 1, 1,
       1, 1, 1, 1, 1, 1, 1]
 
+# --- Arm keyframes for the sim ----------------------------------------------
+# Each gesture is a list of keyframes: (seconds to get there, 14 arm angles).
+# The 14 angles are in SDK motor order (motors 15..28), left arm then right arm:
+#     shoulder pitch, shoulder roll, shoulder yaw, elbow, wrist roll, wrist pitch, wrist yaw
+# Joint directions on the G1 (radians):
+#     shoulder pitch  negative = arm swings forward / up, positive = backwards
+#     shoulder roll   left arm: + = out to the side.  right arm: - = out to the side
+#     elbow           0 = bent 90 degrees, +1.57 = straight, negative = bent more
+
+
+def arm(pitch=0.0, roll=0.0, yaw=0.0, elbow=0.0, w_roll=0.0, w_pitch=0.0, w_yaw=0.0):
+    return [pitch, roll, yaw, elbow, w_roll, w_pitch, w_yaw]
+
+
+def mirror(a):
+    """The same arm pose for the other side (roll and yaw change sign)."""
+    p, r, y, e, wr, wp, wy = a
+    return [p, -r, -y, e, -wr, wp, -wy]
+
+
+def pose(left, right):
+    return left + right
+
+
+# Basic arm positions, written for the LEFT arm; use mirror() for the right one.
+REST = arm(pitch=0.25, roll=0.2, elbow=1.1)              # hanging relaxed by the side
+UP = arm(pitch=-2.8, roll=0.7, elbow=1.4)                # up over the head, a bit open (V)
+OPEN = arm(pitch=-1.2, roll=0.9, elbow=0.9)              # reaching forward and wide
+FIVE = arm(pitch=-0.4, roll=1.2, yaw=1.4, elbow=0.0)     # hand beside the head, palm forward
+WAVE_A = arm(pitch=-0.3, roll=1.7, yaw=1.4, elbow=-0.3)  # high, forearm towards the head
+WAVE_B = arm(pitch=-0.3, roll=1.7, yaw=1.4, elbow=0.5)   # ... and leaning outwards
+
+REST_POSE = pose(REST, mirror(REST))
+
+
+def hold(p, seconds=2.0):
+    """Go to pose p, hold it, go back to rest."""
+    return [(1.5, p), (seconds, p), (1.5, REST_POSE)]
+
+
+SIM_GESTURES = {
+    "release arm": [(1.5, REST_POSE)],
+    "hands up": hold(pose(UP, mirror(UP))),
+    "right hand up": hold(pose(REST, mirror(UP))),
+    "hug": hold(pose(OPEN, mirror(OPEN))),
+    "high five": hold(pose(REST, mirror(FIVE))),
+    "high wave": [(1.5, pose(REST, mirror(WAVE_A)))]
+    + [(0.4, pose(REST, mirror(w))) for w in (WAVE_B, WAVE_A) * 2 + (WAVE_B,)]
+    + [(1.5, REST_POSE)],
+}
+
 
 def smooth(t):
     """0..1 -> 0..1 with a gentle start and stop (no jerks)."""
@@ -169,7 +218,7 @@ class GesturePlayer:
     New gestures are ignored while one is playing."""
 
     def __init__(self, start_pose):
-        self.available = list(GESTURES)
+        self.available = list(SIM_GESTURES)
         self.lock = threading.Lock()
         self.pose = list(start_pose)  # current arm target (14 values)
         self.keys = [(START_SECONDS, REST_POSE)]
@@ -186,9 +235,9 @@ class GesturePlayer:
         with self.lock:
             if self.keys:
                 return f"busy with '{self.name}', ignored '{name}'"
-            if name not in GESTURES:
+            if name not in SIM_GESTURES:
                 return f"'{name}' is not available in the sim (yet)"
-            self.keys = list(GESTURES[name])
+            self.keys = list(SIM_GESTURES[name])
             self.from_pose = list(self.pose)
             self.key_start = None
             self.name = name
@@ -272,7 +321,7 @@ def run_sim(args):
 
 
 # ===========================================================================
-# ROBOT mode: Unitree's premade arm actions (like g1_arm_action_example.py)
+# ROBOT mode: Unitree's premade arm actions (G1ArmActionClient)
 # ===========================================================================
 
 # Start with the same gestures as in the sim; --all enables every action.

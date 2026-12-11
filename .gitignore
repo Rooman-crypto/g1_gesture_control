@@ -11,3 +11,5 @@ __pycache__/
 
 # Calibration belongs to one camera position on one computer.
 calibration.json
+
+deploy.cmd
