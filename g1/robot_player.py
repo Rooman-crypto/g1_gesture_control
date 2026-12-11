@@ -1,14 +1,17 @@
-"""ROBOT mode: Unitree's premade arm actions (G1ArmActionClient), domain 0.
-The robot's own controller keeps balancing while the arms move."""
+"""ROBOT mode, domain 0: gestures play Unitree's premade arm actions
+(G1ArmActionClient); while the camera sends arm angles, the arms copy yours
+(robot_teleop.py, rt/arm_sdk). The robot's own controller keeps balancing."""
 
 import threading
 import time
 
-from unitree_sdk2py.core.channel import ChannelFactoryInitialize
+from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
 from unitree_sdk2py.g1.arm.g1_arm_action_client import G1ArmActionClient, action_map
+from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 
 from .gestures import NAME_BY_ID
 from .inputs import start_inputs
+from .robot_teleop import RobotTeleop, ARM_SDK_DT
 
 # Actions that stay in their pose: the example holds them 2 s, then releases the arm.
 # The others (waves, clap, kisses) go back on their own.
@@ -57,6 +60,32 @@ class ActionPlayer:
             print(f"done: '{name}'")
 
 
+class RobotArms:
+    """Premade actions, or teleop - never both at once."""
+
+    def __init__(self, actions, teleop):
+        self.actions = actions
+        self.teleop = teleop
+        self.available = actions.available
+        self.lock = threading.Lock()  # so an action and teleop can't start together
+
+    def busy(self):
+        return self.teleop.active() or self.actions.busy()
+
+    def play(self, name):
+        with self.lock:
+            if self.teleop.active():
+                return f"teleop is on, ignored '{name}'"
+            return self.actions.play(name)
+
+    def on_teleop(self, text):
+        self.teleop.follower.on_message(text)
+
+    def step(self, now):
+        with self.lock:
+            self.teleop.step(now, allowed=not self.actions.busy())
+
+
 def run_robot(args):
     print("WARNING: REAL ROBOT. Make sure there are no obstacles around the robot,")
     print("and someone holds the remote, ready to stop it.")
@@ -68,7 +97,19 @@ def run_robot(args):
     client.SetTimeout(10.0)
     client.Init()
 
-    player = ActionPlayer(client, list(NAME_BY_ID.values()))
-    start_inputs(player, args.port)
-    while True:
-        time.sleep(1)
+    pub = ChannelPublisher("rt/arm_sdk", LowCmd_)
+    pub.Init()
+    teleop = RobotTeleop(pub, args.speed)
+    sub = ChannelSubscriber("rt/lowstate", LowState_)
+    sub.Init(teleop.on_state, 10)
+
+    arms = RobotArms(ActionPlayer(client, list(NAME_BY_ID.values())), teleop)
+    start_inputs(arms, args.port)
+    try:
+        next_tick = time.perf_counter()
+        while True:
+            arms.step(time.perf_counter())
+            next_tick += ARM_SDK_DT
+            time.sleep(max(0.0, next_tick - time.perf_counter()))
+    finally:
+        teleop.release()  # Ctrl+C: hand the arms back to the robot gently

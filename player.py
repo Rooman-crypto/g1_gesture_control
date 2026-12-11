@@ -1,18 +1,17 @@
 """
 player.py - the robot side of g1_gesture_control. Runs on Linux (needs unitree_sdk2py).
 
-    python3 player.py                  SIM: unitree_mujoco (domain 1, lo). Plays the
-                                       gestures camera.py sends, and copies your arms
-                                       when it sends arm angles (camera.py teleop) -
-                                       it switches by itself.
-    python3 player.py --robot enp2s0   REAL ROBOT: Unitree's premade arm actions on
-                                       this network interface (no teleop yet).
+    python3 player.py                  the sim (unitree_mujoco, domain 1, lo)
+    python3 player.py --robot enp2s0   the real robot, on this network interface
 
-You can also type a gesture name or id in this terminal ('list' shows them).
+Both play the gestures camera.py sends, and copy your arms while it sends arm
+angles (camera.py teleop) - they switch by themselves. You can also type a
+gesture name or id in this terminal ('list' shows them).
 
-The sim uses low-level joint commands (rt/lowcmd). They are never sent to the
-real robot: they would command every motor, legs included, and take over from
-its balance controller. The robot mode uses G1ArmActionClient instead.
+Sim: low-level joint commands on rt/lowcmd (every motor). Never used on the
+real robot, it would take over from its balance controller. Robot: premade
+actions (G1ArmActionClient) and teleop on rt/arm_sdk (arms only, the robot
+keeps balancing).
 """
 
 import argparse

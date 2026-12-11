@@ -69,7 +69,7 @@ def udp_listener(player, port):
             if on_teleop is not None:
                 on_teleop(text[len(TELEOP_PREFIX):])
             elif not warned:
-                print("Got arm angles, but teleop works in the sim only - ignored")
+                print("Got arm angles, but this player has no teleop - ignored")
                 warned = True
             continue
         trigger.on_label(to_gesture_name(text))

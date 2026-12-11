@@ -1,0 +1,110 @@
+"""REAL ROBOT teleop: the G1's arms copy yours, through rt/arm_sdk.
+
+rt/arm_sdk is Unitree's channel for moving only the upper body while the
+robot's own controller keeps balancing on its legs (used by Unitree's
+g1_arm7_sdk_dds_example and by xr_teleoperate). motor_cmd[29].q is a weight:
+0 = the robot's controller has the arms, 1 = we have them. We fade it in and
+out, never jump:
+
+    off  -> in   arm angles arrive (and no premade action is playing): start from
+                 where the arms are now, fade the weight 0 -> 1
+    in   -> on   weight reached 1
+    on   -> out  tracking stopped and the arms are back where they started
+    out  -> off  weight faded 1 -> 0: the robot's controller has the arms again
+
+The waist is held where it was when teleop started; the legs are never touched.
+"""
+
+import time
+
+from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
+from unitree_sdk2py.utils.crc import CRC
+
+from .teleop_follower import TeleopFollower, TELEOP_SPEED
+
+ARM_SDK_DT = 0.02           # 50 Hz, like Unitree's example
+WEIGHT_INDEX = 29           # motor_cmd[29].q = the weight (not a motor)
+WAIST = (12, 13, 14)        # waist yaw, roll, pitch: held still
+ARM_START = 15              # motors 15..28 = left arm, right arm
+KP, KD = 60.0, 1.5          # stiffness and damping, from Unitree's example
+FADE_IN_SEC = 1.0
+FADE_OUT_SEC = 2.0
+
+
+class RobotTeleop:
+    def __init__(self, publisher, speed=TELEOP_SPEED):
+        self.pub = publisher
+        self.cmd = unitree_hg_msg_dds__LowCmd_()
+        self.crc = CRC()
+        self.state = None  # latest rt/lowstate message
+        self.follower = TeleopFollower([0.0] * 14, ARM_SDK_DT, speed)
+        self.mode = "off"
+        self.weight = 0.0
+        self.waist = [0.0, 0.0, 0.0]
+        self.warned = False
+
+    def on_state(self, msg):
+        self.state = msg
+
+    def active(self):
+        """True while we have (part of) the arms, or angles are waiting to take them."""
+        return self.mode != "off" or self.follower.engaged
+
+    def step(self, now, allowed):
+        """Call every ARM_SDK_DT. allowed = no premade action is playing."""
+        if self.mode == "off":
+            if not (self.follower.engaged and allowed):
+                return
+            if self.state is None:
+                if not self.warned:
+                    print("teleop: no rt/lowstate from the robot yet - waiting")
+                    self.warned = True
+                return
+            q = [self.state.motor_state[i].q for i in range(ARM_START + 14)]
+            arms_now = q[ARM_START:ARM_START + 14]
+            self.follower.take_over(arms_now, rest=arms_now)  # end where we started
+            self.waist = [q[i] for i in WAIST]
+            self.mode = "in"
+            print("teleop: taking the arms (rt/arm_sdk)")
+
+        arms = self.follower.step(now)
+        if self.mode == "out" and self.follower.engaged:
+            self.mode = "in"  # you came back while we were letting go
+        if self.mode == "in":
+            self.weight = min(1.0, self.weight + ARM_SDK_DT / FADE_IN_SEC)
+            if self.weight >= 1.0:
+                self.mode = "on"
+        elif self.mode == "on" and not self.follower.engaged:
+            self.mode = "out"
+            print("teleop: giving the arms back to the robot")
+        elif self.mode == "out":
+            self.weight = max(0.0, self.weight - ARM_SDK_DT / FADE_OUT_SEC)
+            if self.weight <= 0.0:
+                self.mode = "off"
+                print("teleop: the robot's controller has the arms again")
+        self.publish(arms)
+
+    def publish(self, arms):
+        cmd = self.cmd
+        cmd.motor_cmd[WEIGHT_INDEX].q = self.weight
+        for i, q in list(zip(WAIST, self.waist)) + list(enumerate(arms, ARM_START)):
+            m = cmd.motor_cmd[i]
+            m.q = q
+            m.dq = 0.0
+            m.tau = 0.0
+            m.kp = KP
+            m.kd = KD
+        cmd.crc = self.crc.Crc(cmd)
+        self.pub.Write(cmd)
+
+    def release(self):
+        """Stopping the program: fade the weight out where the arms are now."""
+        if self.mode == "off":
+            return
+        print("teleop: letting go of the arms...")
+        arms = list(self.follower.pose)
+        while self.weight > 0.0:
+            self.weight = max(0.0, self.weight - ARM_SDK_DT / FADE_OUT_SEC)
+            self.publish(arms)
+            time.sleep(ARM_SDK_DT)
+        self.mode = "off"
