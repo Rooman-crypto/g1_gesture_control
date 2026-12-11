@@ -28,4 +28,6 @@ Terminal 2 – the camera:
 ```
 
 In the camera window: `c` calibrate, `f` fullscreen, `q` quit.
+Pose model: `--model lite` (fastest), `full` (default) or `heavy` (most accurate, slowest);
+downloaded into `models/` the first time.
 In the player terminal you can also type a gesture (`list` shows them all).

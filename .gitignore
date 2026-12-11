@@ -5,8 +5,8 @@ __pycache__/
 *.pyc
 
 # Downloaded MediaPipe models: big binary files, the scripts download them
-# again automatically when they are missing.
-*.task
+# into models/ again automatically when they are missing.
+models/
 *.part
 
 # Calibration belongs to one camera position on one computer.

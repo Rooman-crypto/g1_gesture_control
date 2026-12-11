@@ -30,17 +30,13 @@ import mediapipe as mp
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW = "g1_gesture_control"
-MODEL_PATH = os.path.join(HERE, "pose_landmarker_full.task")
-MODEL_URL = (
-    "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
-    "pose_landmarker_full/float16/1/pose_landmarker_full.task"
-)
-# Smaller, faster model for --lite.
-LITE_MODEL_PATH = os.path.join(HERE, "pose_landmarker_lite.task")
-LITE_MODEL_URL = (
-    "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
-    "pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
-)
+# MediaPipe pose models (--model). They are downloaded into models/ when needed.
+#   lite   fastest, least accurate
+#   full   good balance (default)
+#   heavy  most accurate, about 2-3x slower than full
+MODELS_DIR = os.path.join(HERE, "models")
+MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
+             "pose_landmarker_{0}/float16/1/pose_landmarker_{0}.task")
 DETECT_WIDTH = 640  # the image MediaPipe sees is shrunk to this width (faster)
 
 # The gestures we can recognise, with the same ids as the G1 arm action list.
@@ -145,14 +141,18 @@ class Calib:
 calib = Calib()  # used by measure() and classify()
 
 
-def download_model(path=MODEL_PATH, url=MODEL_URL):
-    """Download the model file once. Saves to a temp name first, so a broken
-    download never leaves a half file behind."""
+def model_path(name):
+    """Path of the model file (lite / full / heavy). Downloads it the first
+    time; saves to a temp name first, so a broken download never leaves a
+    half file behind."""
+    path = os.path.join(MODELS_DIR, f"pose_landmarker_{name}.task")
     if not os.path.exists(path):
+        os.makedirs(MODELS_DIR, exist_ok=True)
         print(f"Downloading {os.path.basename(path)}...")
         tmp = path + ".part"
-        urllib.request.urlretrieve(url, tmp)
+        urllib.request.urlretrieve(MODEL_URL.format(name), tmp)
         os.replace(tmp, path)
+    return path
 
 
 def dist(a, b):
@@ -563,8 +563,8 @@ def main():
     parser.add_argument("--width", type=int, default=1920, help="camera image width")
     parser.add_argument("--height", type=int, default=1080, help="camera image height")
     parser.add_argument("--fps", type=int, default=60, help="camera frames per second")
-    parser.add_argument("--lite", action="store_true",
-                        help="use the smaller, faster pose model (a bit less accurate)")
+    parser.add_argument("--model", choices=["lite", "full", "heavy"], default="full",
+                        help="pose model: lite = fastest, full = default, heavy = most accurate")
     args = parser.parse_args()
 
     sock = None
@@ -572,14 +572,8 @@ def main():
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         print(f"Sending gestures to {args.sim_host}:{args.sim_port}")
 
-    if args.lite:
-        model_path, model_url = LITE_MODEL_PATH, LITE_MODEL_URL
-    else:
-        model_path, model_url = MODEL_PATH, MODEL_URL
-    download_model(model_path, model_url)
-
     options = mp.tasks.vision.PoseLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=model_path),
+        base_options=mp.tasks.BaseOptions(model_asset_path=model_path(args.model)),
         running_mode=mp.tasks.vision.RunningMode.VIDEO,
         num_poses=1,
     )
@@ -698,9 +692,9 @@ def main():
             else:
                 put(frame, stable, (int(20 * k), int(50 * k)), 1.2, (0, 255, 255), 3)
             # camera fps = what the webcam delivers, processed = what we keep up with.
-            hint = "  (slow: try --lite)" if detect_ms > 25 and not args.lite else ""
+            hint = "  (slow: try --model lite)" if detect_ms > 25 and args.model != "lite" else ""
             put(frame, f"camera {camera.fps:.0f} fps | processed {fps:.0f} fps | "
-                f"pose model {detect_ms:.0f} ms{hint}", (int(20 * k), int(85 * k)), 0.55)
+                f"{args.model} model {detect_ms:.0f} ms{hint}", (int(20 * k), int(85 * k)), 0.55)
             put(frame, f"{calib.source} | c = calibrate, f = fullscreen, q = quit",
                 (int(20 * k), int(115 * k)), 0.55)
             if f is not None:
