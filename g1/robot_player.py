@@ -10,9 +10,6 @@ from unitree_sdk2py.g1.arm.g1_arm_action_client import G1ArmActionClient, action
 from .gestures import NAME_BY_ID
 from .inputs import start_inputs
 
-# The basic actions, tested on the robot; --all enables all 16.
-ROBOT_DEFAULT = ["release arm", "hands up", "right hand up", "hug", "high five", "high wave"]
-
 # Actions that stay in their pose: the example holds them 2 s, then releases the arm.
 # The others (waves, clap, kisses) go back on their own.
 HOLD_ACTIONS = {"shake hand", "high five", "hug", "heart", "right heart",
@@ -39,7 +36,7 @@ class ActionPlayer:
             if self.name is not None:
                 return f"busy with '{self.name}', ignored '{name}'"
             if name not in self.available:
-                return f"'{name}' is not enabled (use --all)"
+                return f"'{name}' is not a gesture ('list' shows them)"
             if action_map.get(name) is None:
                 return f"'{name}' is not in the SDK's action_map"
             self.name = name
@@ -71,8 +68,7 @@ def run_robot(args):
     client.SetTimeout(10.0)
     client.Init()
 
-    available = list(NAME_BY_ID.values()) if args.all else ROBOT_DEFAULT
-    player = ActionPlayer(client, available)
+    player = ActionPlayer(client, list(NAME_BY_ID.values()))
     start_inputs(player, args.port)
     while True:
         time.sleep(1)

@@ -26,8 +26,6 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--robot", metavar="IFACE",
                         help="use the REAL robot through this network interface (e.g. enp2s0)")
-    parser.add_argument("--all", action="store_true",
-                        help="robot mode: enable all 16 actions, not just the basic ones")
     parser.add_argument("--speed", type=float, default=TELEOP_SPEED,
                         help=f"teleop: fastest arm joint speed in rad/s (default {TELEOP_SPEED})")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
