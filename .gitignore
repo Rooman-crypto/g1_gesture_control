@@ -1,0 +1,13 @@
+# Python environments (made per computer: .venv311 on Windows, .venv on Linux)
+.venv311/
+.venv/
+__pycache__/
+*.pyc
+
+# Downloaded MediaPipe models: big binary files, the scripts download them
+# again automatically when they are missing.
+*.task
+*.part
+
+# Calibration belongs to one camera position on one computer.
+calibration.json

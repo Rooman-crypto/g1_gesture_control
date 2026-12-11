@@ -1,0 +1,4 @@
+# The code also runs on Linux: keep Linux line endings (LF) everywhere,
+# also in the Windows working copy. Windows batch files need CRLF.
+* text=auto eol=lf
+*.cmd text eol=crlf

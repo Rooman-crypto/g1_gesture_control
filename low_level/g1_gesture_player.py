@@ -1,0 +1,373 @@
+"""
+g1_gesture_player.py - plays arm gestures on the G1 with unitree_sdk2py.
+Runs on the Linux computer (the SDK does not work on Windows).
+Needs g1_arm_poses.py in the same folder.
+
+Gestures come from:
+  * body_gestures.py --sim  (UDP, gesture name as text), or
+  * typing a gesture name or id in this terminal ('list' shows them).
+
+Two modes:
+
+  SIM    python3 g1_gesture_player.py
+         Low level: sends joint targets on "rt/lowcmd" 500 times a second, using
+         the keyframes in g1_arm_poses.py. For unitree_mujoco only (domain 1, lo).
+
+  ROBOT  python3 g1_gesture_player.py --robot enp2s0
+         Uses Unitree's premade arm actions (G1ArmActionClient), exactly like
+         g1_arm_action_example.py, on domain 0 and the given network interface.
+         The robot's own controller keeps balancing while the arms move.
+
+The low-level SIM mode is never used on the real robot: it would command every
+motor, legs included, and take over from the balance controller.
+"""
+
+import argparse
+import math
+import socket
+import threading
+import time
+
+from unitree_sdk2py.core.channel import (
+    ChannelFactoryInitialize,
+    ChannelPublisher,
+    ChannelSubscriber,
+)
+from unitree_sdk2py.g1.arm.g1_arm_action_client import G1ArmActionClient, action_map
+from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
+from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
+from unitree_sdk2py.utils.crc import CRC
+
+from g1_arm_poses import GESTURES, REST_POSE
+
+# Same ids as g1_arm_action_example.py, so you can type a number too.
+NAME_BY_ID = {
+    0: "release arm", 1: "shake hand", 2: "high five", 3: "hug", 4: "high wave",
+    5: "clap", 6: "face wave", 7: "left kiss", 8: "heart", 9: "right heart",
+    10: "hands up", 11: "x-ray", 12: "right hand up", 13: "reject",
+    14: "right kiss", 15: "two-hand kiss",
+}
+
+# ===========================================================================
+# Shared: where gestures come from
+# ===========================================================================
+
+
+def to_gesture_name(text):
+    text = text.strip().lower()
+    if text.isdigit():
+        return NAME_BY_ID.get(int(text), text)
+    return text
+
+
+PENDING_SEC = 3.0  # a gesture seen while busy is still played if the robot frees up within this time
+
+
+class CameraTrigger:
+    """Decides when a camera gesture is played.
+
+    The camera keeps sending what it sees (a few times a second), including
+    "none", "no person" and "release arm", which count as neutral.
+      * A gesture is played once when it appears; holding it does not repeat it.
+        To play it again, do something else (e.g. arms down) first.
+      * If the robot is busy, the gesture waits up to PENDING_SEC and is played
+        as soon as the robot is free, so it is not lost.
+    """
+
+    def __init__(self, player):
+        self.player = player
+        self.lock = threading.Lock()
+        self.last = None      # last label from the camera
+        self.pending = None   # (gesture, time seen) waiting to be played
+
+    def on_label(self, label):
+        with self.lock:
+            if label == self.last:
+                return  # same as before: nothing new
+            self.last = label
+            if label not in NAME_BY_ID.values() or label == "release arm":
+                return  # neutral: ends the previous gesture, plays nothing
+            if label not in self.player.available:
+                print(f"[camera] saw '{label}' (not enabled)")
+                return
+            print(f"[camera] saw '{label}'")
+            self.pending = (label, time.time())
+
+    def run(self):
+        while True:
+            with self.lock:
+                if self.pending and time.time() - self.pending[1] > PENDING_SEC:
+                    print(f"[camera] '{self.pending[0]}' waited too long, dropped")
+                    self.pending = None
+                if self.pending and not self.player.busy():
+                    print("[camera]", self.player.play(self.pending[0]))
+                    self.pending = None
+            time.sleep(0.02)
+
+
+def udp_listener(player, port):
+    trigger = CameraTrigger(player)
+    threading.Thread(target=trigger.run, daemon=True).start()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("0.0.0.0", port))
+    print(f"Listening for gestures on UDP port {port}")
+    while True:
+        data, _ = sock.recvfrom(1024)
+        trigger.on_label(to_gesture_name(data.decode("utf-8", "ignore")))
+
+
+def terminal_input(player):
+    print("Type a gesture name or id (or 'list'):", ", ".join(player.available))
+    while True:
+        try:
+            text = input()
+        except EOFError:
+            return
+        if text.strip() == "list":
+            for gid, name in NAME_BY_ID.items():
+                mark = "" if name in player.available else "   (not enabled)"
+                print(f"  {gid:2d}  {name}{mark}")
+            continue
+        if text.strip():
+            print(player.play(to_gesture_name(text)))
+
+
+def start_inputs(player, port):
+    threading.Thread(target=udp_listener, args=(player, port), daemon=True).start()
+    threading.Thread(target=terminal_input, args=(player,), daemon=True).start()
+
+
+# ===========================================================================
+# SIM mode: low-level joint commands (unitree_mujoco only)
+# ===========================================================================
+
+NUM_MOTORS = 29
+ARM_START = 15          # motor index of left_shoulder_pitch; 15..28 are the arms
+CONTROL_DT = 0.002      # 500 Hz, like Unitree's examples
+START_SECONDS = 2.0     # time to move the arms to rest at startup
+
+# Stiffness (kp) and damping (kd) per motor, from Unitree's g1_low_level_example.
+KP = [60, 60, 60, 100, 40, 40,   # left leg
+      60, 60, 60, 100, 40, 40,   # right leg
+      60, 40, 40,                # waist
+      40, 40, 40, 40, 40, 40, 40,  # left arm
+      40, 40, 40, 40, 40, 40, 40]  # right arm
+KD = [1, 1, 1, 2, 1, 1,
+      1, 1, 1, 2, 1, 1,
+      1, 1, 1,
+      1, 1, 1, 1, 1, 1, 1,
+      1, 1, 1, 1, 1, 1, 1]
+
+
+def smooth(t):
+    """0..1 -> 0..1 with a gentle start and stop (no jerks)."""
+    return 0.5 - 0.5 * math.cos(math.pi * t)
+
+
+class GesturePlayer:
+    """Turns a list of keyframes into arm joint targets over time.
+    New gestures are ignored while one is playing."""
+
+    def __init__(self, start_pose):
+        self.available = list(GESTURES)
+        self.lock = threading.Lock()
+        self.pose = list(start_pose)  # current arm target (14 values)
+        self.keys = [(START_SECONDS, REST_POSE)]
+        self.from_pose = list(start_pose)
+        self.key_start = None
+        self.name = "startup"
+
+    def busy(self):
+        with self.lock:
+            return bool(self.keys)
+
+    def play(self, name):
+        """Start a gesture. Returns a message saying what happened."""
+        with self.lock:
+            if self.keys:
+                return f"busy with '{self.name}', ignored '{name}'"
+            if name not in GESTURES:
+                return f"'{name}' is not available in the sim (yet)"
+            self.keys = list(GESTURES[name])
+            self.from_pose = list(self.pose)
+            self.key_start = None
+            self.name = name
+            return f"playing '{name}'"
+
+    def step(self, now):
+        """Return the arm target for time `now` (seconds)."""
+        with self.lock:
+            if not self.keys:
+                return self.pose
+            if self.key_start is None:
+                self.key_start = now
+            seconds, target = self.keys[0]
+            t = min((now - self.key_start) / seconds, 1.0)
+            s = smooth(t)
+            self.pose = [a + (b - a) * s for a, b in zip(self.from_pose, target)]
+            if t >= 1.0:  # this keyframe is done, go to the next one
+                self.keys.pop(0)
+                self.from_pose = list(target)
+                self.key_start = now
+                if not self.keys:
+                    print(f"done: '{self.name}'")
+            return self.pose
+
+
+def run_sim(args):
+    ChannelFactoryInitialize(args.domain, args.iface)
+
+    # Read the robot state once, to know where the joints are right now.
+    state = {}
+
+    def on_state(msg):
+        state["msg"] = msg
+
+    sub = ChannelSubscriber("rt/lowstate", LowState_)
+    sub.Init(on_state, 10)
+    pub = ChannelPublisher("rt/lowcmd", LowCmd_)
+    pub.Init()
+
+    print("Waiting for rt/lowstate (is unitree_mujoco running?) ...")
+    t0 = time.time()
+    while "msg" not in state and time.time() - t0 < 5.0:
+        time.sleep(0.05)
+    if "msg" in state:
+        msg = state["msg"]
+        start_q = [msg.motor_state[i].q for i in range(NUM_MOTORS)]
+        mode_machine = msg.mode_machine
+        print("Got robot state.")
+    else:
+        print("No robot state received - starting from zero pose.")
+        start_q = [0.0] * NUM_MOTORS
+        mode_machine = 0
+
+    player = GesturePlayer(start_q[ARM_START:])
+    start_inputs(player, args.port)
+
+    cmd = unitree_hg_msg_dds__LowCmd_()
+    crc = CRC()
+    legs_and_waist = start_q[:ARM_START]  # hold legs and waist where they are
+
+    next_tick = time.perf_counter()
+    while True:
+        arms = player.step(time.perf_counter())
+        targets = legs_and_waist + list(arms)
+
+        cmd.mode_pr = 0  # PR mode: pitch/roll ankle control, as in the examples
+        cmd.mode_machine = mode_machine
+        for i in range(NUM_MOTORS):
+            m = cmd.motor_cmd[i]
+            m.mode = 1  # 1 = motor enabled
+            m.q = targets[i]
+            m.dq = 0.0
+            m.tau = 0.0
+            m.kp = KP[i]
+            m.kd = KD[i]
+        cmd.crc = crc.Crc(cmd)
+        pub.Write(cmd)
+
+        next_tick += CONTROL_DT
+        time.sleep(max(0.0, next_tick - time.perf_counter()))
+
+
+# ===========================================================================
+# ROBOT mode: Unitree's premade arm actions (like g1_arm_action_example.py)
+# ===========================================================================
+
+# Start with the same gestures as in the sim; --all enables every action.
+ROBOT_DEFAULT = ["release arm", "hands up", "right hand up", "hug", "high five", "high wave"]
+
+# Actions that stay in their pose: the example holds them 2 s, then releases the arm.
+# The others (waves, clap, kisses) go back on their own.
+HOLD_ACTIONS = {"shake hand", "high five", "hug", "heart", "right heart",
+                "hands up", "x-ray", "right hand up", "reject"}
+HOLD_SECONDS = 2.0
+SETTLE_SECONDS = 2.0  # pause after each action before accepting the next one
+
+
+class ActionPlayer:
+    """Plays one premade action at a time; ignores new ones while busy."""
+
+    def __init__(self, client, available):
+        self.client = client
+        self.available = available
+        self.lock = threading.Lock()
+        self.name = None
+
+    def busy(self):
+        with self.lock:
+            return self.name is not None
+
+    def play(self, name):
+        with self.lock:
+            if self.name is not None:
+                return f"busy with '{self.name}', ignored '{name}'"
+            if name not in self.available:
+                return f"'{name}' is not enabled (use --all)"
+            if action_map.get(name) is None:
+                return f"'{name}' is not in the SDK's action_map"
+            self.name = name
+        threading.Thread(target=self._run, args=(name,), daemon=True).start()
+        return f"playing '{name}'"
+
+    def _run(self, name):
+        try:
+            code = self.client.ExecuteAction(action_map.get(name))
+            print(f"'{name}': robot answered {code} (0 = ok)")
+            if name in HOLD_ACTIONS and code == 0:
+                time.sleep(HOLD_SECONDS)
+                self.client.ExecuteAction(action_map.get("release arm"))
+            time.sleep(SETTLE_SECONDS)
+        finally:
+            with self.lock:
+                self.name = None
+            print(f"done: '{name}'")
+
+
+def run_robot(args):
+    print("WARNING: REAL ROBOT. Make sure there are no obstacles around the robot,")
+    print("and someone holds the remote, ready to stop it.")
+    input("Press Enter to continue, Ctrl+C to cancel...")
+
+    ChannelFactoryInitialize(0, args.robot)
+
+    client = G1ArmActionClient()
+    client.SetTimeout(10.0)
+    client.Init()
+
+    available = list(NAME_BY_ID.values()) if args.all else ROBOT_DEFAULT
+    player = ActionPlayer(client, available)
+    start_inputs(player, args.port)
+    while True:
+        time.sleep(1)
+
+
+# ===========================================================================
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--robot", metavar="IFACE",
+                        help="use the REAL robot through this network interface (e.g. enp2s0)")
+    parser.add_argument("--all", action="store_true",
+                        help="robot mode: enable all 16 actions, not just the basic ones")
+    parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
+    parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
+    parser.add_argument("--port", type=int, default=9870, help="UDP port to listen on")
+    args = parser.parse_args()
+
+    try:
+        if args.robot:
+            run_robot(args)
+        else:
+            if args.domain == 0:
+                parser.error("domain 0 is the real robot - use --robot IFACE instead")
+            run_sim(args)
+    except KeyboardInterrupt:
+        print("Stopped.")
+
+
+if __name__ == "__main__":
+    main()
