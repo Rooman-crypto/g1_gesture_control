@@ -32,7 +32,7 @@ VOTE_SHARE = 0.6       #   at least 60% of the frames of the last 0.4 s
 STILL_SEC = 0.4        # held gestures (high five, hand up, shake hand): the wrist must
 STILL_RANGE = 0.15     #   stay within this height range (in S) for this long, so a hand
                        #   passing by on its way up doesn't count
-SEND_EVERY = 0.2       # --sim: send what we see this often (seconds)
+SEND_EVERY = 0.2       # gestures mode: send what we see this often (seconds)
 
 def dist(a, b):
     return math.hypot(a[0] - b[0], a[1] - b[1])

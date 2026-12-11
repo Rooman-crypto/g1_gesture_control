@@ -1,6 +1,6 @@
 """
 teleop.py - turns your 3D arm keypoints (MediaPipe world landmarks) into G1 arm
-joint angles, for camera.py --teleop. Pure math, no SDK.
+joint angles, for camera.py teleop. Pure math, no SDK.
 
 How it works: from your shoulder, elbow and wrist we get two directions per arm,
 the upper arm and the forearm, measured in a frame fixed to your chest (so
