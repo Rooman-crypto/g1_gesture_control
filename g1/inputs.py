@@ -52,18 +52,23 @@ class CameraTrigger:
 
 
 def udp_listener(player, port):
+    """Gesture names go to the CameraTrigger; arm angles (teleop) go to
+    player.on_teleop, if the player has it (only the sim does)."""
     trigger = CameraTrigger(player)
     threading.Thread(target=trigger.run, daemon=True).start()
+    on_teleop = getattr(player, "on_teleop", None)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", port))
-    print(f"Listening for gestures on UDP port {port}")
+    print(f"Listening for the camera on UDP port {port}")
     warned = False
     while True:
         data, _ = sock.recvfrom(4096)
         text = data.decode("utf-8", "ignore")
         if text.startswith(TELEOP_PREFIX):
-            if not warned:
-                print("Got arm angles - start the player with --teleop for teleoperation")
+            if on_teleop is not None:
+                on_teleop(text[len(TELEOP_PREFIX):])
+            elif not warned:
+                print("Got arm angles, but teleop works in the sim only - ignored")
                 warned = True
             continue
         trigger.on_label(to_gesture_name(text))

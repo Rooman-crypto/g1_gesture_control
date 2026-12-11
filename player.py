@@ -1,33 +1,23 @@
 """
-player.py - plays arm gestures on the G1 with unitree_sdk2py.
-Runs on the Linux computer (the SDK does not work on Windows).
+player.py - the robot side of g1_gesture_control. Runs on Linux (needs unitree_sdk2py).
 
-Gestures come from:
-  * camera.py --sim  (UDP, gesture name as text), or
-  * typing a gesture name or id in this terminal ('list' shows them).
+    python3 player.py                  SIM: unitree_mujoco (domain 1, lo). Plays the
+                                       gestures camera.py sends, and copies your arms
+                                       when it sends arm angles (camera.py teleop) -
+                                       it switches by itself.
+    python3 player.py --robot enp2s0   REAL ROBOT: Unitree's premade arm actions on
+                                       this network interface (no teleop yet).
 
-Two modes:
+You can also type a gesture name or id in this terminal ('list' shows them).
 
-  SIM    python3 player.py
-         Low level: sends joint targets on "rt/lowcmd" 500 times a second, using
-         the keyframes in SIM_GESTURES below (the sim has no premade moves).
-         For unitree_mujoco only (domain 1, lo).
-
-  TELEOP python3 player.py --teleop
-         Sim only: the arms copy yours (camera: camera.py --teleop).
-         Speed-limited; arms that are not tracked go back to rest.
-
-  ROBOT  python3 player.py --robot enp2s0
-         Uses Unitree's premade arm actions (G1ArmActionClient) on domain 0 and
-         the given network interface. The robot's own controller keeps
-         balancing while the arms move.
-
-The low-level SIM mode is never used on the real robot: it would command every
-motor, legs included, and take over from the balance controller.
+The sim uses low-level joint commands (rt/lowcmd). They are never sent to the
+real robot: they would command every motor, legs included, and take over from
+its balance controller. The robot mode uses G1ArmActionClient instead.
 """
 
 import argparse
 
+from g1.gestures import DEFAULT_PORT
 from g1.teleop_follower import TELEOP_SPEED
 
 
@@ -38,18 +28,14 @@ def main():
                         help="use the REAL robot through this network interface (e.g. enp2s0)")
     parser.add_argument("--all", action="store_true",
                         help="robot mode: enable all 16 actions, not just the basic ones")
-    parser.add_argument("--teleop", action="store_true",
-                        help="sim mode: copy your arms (camera: camera.py --teleop)")
     parser.add_argument("--speed", type=float, default=TELEOP_SPEED,
                         help=f"teleop: fastest arm joint speed in rad/s (default {TELEOP_SPEED})")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
     parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
-    parser.add_argument("--port", type=int, default=9870, help="UDP port to listen on")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port to listen on")
     args = parser.parse_args()
 
     try:
-        if args.robot and args.teleop:
-            parser.error("teleoperation of the real robot is not ready yet - sim only")
         if args.robot:
             from g1.robot_player import run_robot  # the SDK is only imported when needed
             run_robot(args)

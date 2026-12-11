@@ -102,3 +102,71 @@ def put(frame, text, pos, scale=0.7, color=(255, 255, 255), thick=2):
     scale, thick = scale * k, max(1, round(thick * k))
     cv2.putText(frame, text, pos, cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), thick + 3)
     cv2.putText(frame, text, pos, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick)
+
+
+def open_camera(index, width, height, fps):
+    """Open the webcam as fast and big as it allows. Returns None if it fails."""
+    cap = cv2.VideoCapture(index)
+    if not cap.isOpened():
+        return None
+    # MJPG first: most webcams only reach full speed at big sizes in this
+    # compressed format (the default raw format is limited by USB to a few fps).
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    # Then the size and speed. The camera picks the closest it supports.
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    cap.set(cv2.CAP_PROP_FPS, fps)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # always use the newest frame (less delay)
+    fourcc = int(cap.get(cv2.CAP_PROP_FOURCC)).to_bytes(4, "little").decode(errors="replace")
+    print(f"Camera: {int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x"
+          f"{int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))} @ {cap.get(cv2.CAP_PROP_FPS):.0f} fps, "
+          f"format {fourcc}")
+    return cap
+
+
+class PoseFinder:
+    """Runs MediaPipe Pose on camera frames and keeps speed numbers for the screen."""
+
+    def __init__(self, model_name):
+        import mediapipe as mp  # only the camera side needs it
+        self.mp = mp
+        options = mp.tasks.vision.PoseLandmarkerOptions(
+            base_options=mp.tasks.BaseOptions(model_asset_path=model_path(model_name)),
+            running_mode=mp.tasks.vision.RunningMode.VIDEO,
+            num_poses=1,
+        )
+        self.landmarker = mp.tasks.vision.PoseLandmarker.create_from_options(options)
+        self.last_ts = -1
+        self.fps = 0.0        # frames per second actually processed
+        self.detect_ms = 0.0  # time MediaPipe needs per frame
+        self.last_frame_time = time.perf_counter()
+
+    def find(self, frame):
+        """Returns (keypoints or None, world keypoints or None, time in seconds).
+        We detect on the NON-mirrored image, so MediaPipe's left/right are the
+        person's real left/right. MediaPipe shrinks the image to 256x256 inside
+        anyway, so we hand it a small copy: much faster, same result."""
+        small = frame
+        if frame.shape[1] > DETECT_WIDTH:
+            k = DETECT_WIDTH / frame.shape[1]
+            small = cv2.resize(frame, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+        image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb)
+        ts = max(int(time.monotonic() * 1000), self.last_ts + 1)
+        self.last_ts = ts
+        t0 = time.perf_counter()
+        result = self.landmarker.detect_for_video(image, ts)
+        t1 = time.perf_counter()
+        # Smoothed numbers, so they don't jump around on screen.
+        self.detect_ms = 0.9 * self.detect_ms + 0.1 * (t1 - t0) * 1000
+        self.fps = 0.9 * self.fps + 0.1 / max(t1 - self.last_frame_time, 1e-6)
+        self.last_frame_time = t1
+
+        lm = world = None
+        if result.pose_landmarks:
+            lm = result.pose_landmarks[0]
+            world = result.pose_world_landmarks[0] if result.pose_world_landmarks else None
+        return lm, world, ts / 1000.0
+
+    def close(self):
+        self.landmarker.close()

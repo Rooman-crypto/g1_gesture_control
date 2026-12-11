@@ -13,7 +13,7 @@ from unitree_sdk2py.utils.crc import CRC
 
 from .inputs import start_inputs
 from .sim_poses import SIM_GESTURES, REST_POSE
-from .teleop_follower import TeleopFollower, teleop_listener
+from .teleop_follower import TeleopFollower, TELEOP_SPEED
 
 NUM_MOTORS = 29
 ARM_START = 15          # motor index of left_shoulder_pitch; 15..28 are the arms
@@ -67,6 +67,14 @@ class GesturePlayer:
             self.name = name
             return f"playing '{name}'"
 
+    def take_over(self, pose):
+        """Teleop has the arms: stop any gesture and follow where they are."""
+        with self.lock:
+            if self.keys and self.name != "startup":
+                print(f"stopped '{self.name}' - teleop")
+            self.keys = []
+            self.pose = list(pose)
+
     def step(self, now):
         """Return the arm target for time `now` (seconds)."""
         with self.lock:
@@ -85,6 +93,37 @@ class GesturePlayer:
                 if not self.keys:
                     print(f"done: '{self.name}'")
             return self.pose
+
+class SimArms:
+    """The sim's arms: gesture keyframes, or your arms while the camera sends
+    arm angles (camera.py teleop). Teleop wins; when it stops, the arms go back
+    to rest and gestures work again."""
+
+    def __init__(self, start_pose, speed=TELEOP_SPEED):
+        self.gestures = GesturePlayer(start_pose)
+        self.teleop = TeleopFollower(start_pose, CONTROL_DT, speed)
+        self.available = self.gestures.available
+
+    def busy(self):
+        return self.teleop.engaged or self.gestures.busy()
+
+    def play(self, name):
+        if self.teleop.engaged:
+            return f"teleop is on, ignored '{name}'"
+        return self.gestures.play(name)
+
+    def on_teleop(self, text):
+        self.teleop.on_message(text)
+
+    def step(self, now):
+        if self.teleop.engaged:
+            pose = self.teleop.step(now)
+            self.gestures.take_over(pose)
+        else:
+            pose = self.gestures.step(now)
+            self.teleop.take_over(pose)
+        return pose
+
 
 def run_sim(args):
     ChannelFactoryInitialize(args.domain, args.iface)
@@ -114,12 +153,8 @@ def run_sim(args):
         start_q = [0.0] * NUM_MOTORS
         mode_machine = 0
 
-    if args.teleop:
-        player = TeleopFollower(start_q[ARM_START:], CONTROL_DT, args.speed)
-        threading.Thread(target=teleop_listener, args=(player, args.port), daemon=True).start()
-    else:
-        player = GesturePlayer(start_q[ARM_START:])
-        start_inputs(player, args.port)
+    player = SimArms(start_q[ARM_START:], args.speed)
+    start_inputs(player, args.port)
 
     cmd = unitree_hg_msg_dds__LowCmd_()
     crc = CRC()

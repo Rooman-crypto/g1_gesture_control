@@ -2,11 +2,9 @@
 
 import json
 import math
-import socket
 import threading
 import time
 
-from .gestures import TELEOP_PREFIX
 from .sim_poses import REST_POSE
 
 TELEOP_SPEED = 1.2    # rad/s: the fastest any arm joint may move (--speed changes it)
@@ -19,7 +17,8 @@ LOST_SEC = 0.5        # no angles for this long = tracking lost -> arms go to re
 class TeleopFollower:
     """Moves the arms towards the latest received angles, never faster than
     `speed` (rad/s). An arm that is not tracked (or no messages at all) goes
-    slowly back to rest."""
+    slowly back to rest. `engaged` is True from the first message until the
+    arms are back at rest after the last one."""
 
     def __init__(self, start_pose, control_dt, speed=TELEOP_SPEED):
         self.speed = speed
@@ -30,6 +29,7 @@ class TeleopFollower:
         self.last_msg = 0.0
         self.last_step = None
         self.tracking = {"L": False, "R": False}
+        self.engaged = False
 
     def on_message(self, text):
         """text = JSON like {"L": [p, r, y, e] or null, "R": ...}"""
@@ -42,6 +42,15 @@ class TeleopFollower:
         with self.lock:
             self.targets = targets
             self.last_msg = time.monotonic()
+            if not self.engaged:
+                self.engaged = True
+                print("teleop: the camera sends arm angles - copying your arms")
+
+    def take_over(self, pose):
+        """Start from this arm pose (the gesture player had the arms until now)."""
+        with self.lock:
+            self.pose = list(pose)
+            self.last_step = None
 
     def step(self, now):
         with self.lock:
@@ -63,19 +72,9 @@ class TeleopFollower:
                     q = self.pose[offset + i]
                     move = (goal[i] - q) * follow
                     self.pose[offset + i] = q + max(-max_step, min(max_step, move))
+            at_rest = max(abs(a - b) for a, b in zip(self.pose, REST_POSE)) < 1e-3
+            if self.engaged and not fresh and at_rest:
+                self.engaged = False
+                print("teleop: stopped, arms at rest - gestures work again")
             return list(self.pose)
 
-
-def teleop_listener(follower, port):
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(("0.0.0.0", port))
-    print(f"Teleop: listening for arm angles on UDP port {port}")
-    warned = False
-    while True:
-        data, _ = sock.recvfrom(4096)
-        text = data.decode("utf-8", "ignore")
-        if text.startswith(TELEOP_PREFIX):
-            follower.on_message(text[len(TELEOP_PREFIX):])
-        elif not warned:
-            print("Got a gesture name - start the camera with --teleop for teleoperation")
-            warned = True
