@@ -8,8 +8,9 @@ python -m venv .venv
 .venv/bin/pip install -r requirements.txt     # Windows: .venv\Scripts\pip
 
 # player computer: needs unitree_sdk2py
-python3 player.py                  # sim (unitree_mujoco)
-python3 player.py --robot eth0     # real robot, on this network interface
+python3 player.py                  # finds the sim or the real robot by itself
+python3 player.py --sim            # or say which
+python3 player.py --robot eth0
 
 # camera
 python camera.py                   # show a gesture, the robot does it

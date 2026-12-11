@@ -1,7 +1,8 @@
 """
 player.py - the robot side of g1_gesture_control. Runs on Linux (needs unitree_sdk2py).
 
-    python3 player.py                  the sim (unitree_mujoco, domain 1, lo)
+    python3 player.py                  finds the sim or the real robot by itself
+    python3 player.py --sim            the sim (unitree_mujoco, domain 1, lo)
     python3 player.py --robot eth0     the real robot, on this network interface
 
 Both play the gestures camera.py sends, and copy your arms while it sends arm
@@ -23,6 +24,7 @@ from g1.teleop_follower import TELEOP_SPEED
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--sim", action="store_true", help="use the sim, don't look")
     parser.add_argument("--robot", metavar="IFACE",
                         help="use the REAL robot through this network interface (e.g. eth0)")
     parser.add_argument("--speed", type=float, default=TELEOP_SPEED,
@@ -32,13 +34,26 @@ def main():
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port to listen on")
     args = parser.parse_args()
 
+    if args.sim and args.robot:
+        parser.error("--sim or --robot, not both")
+    if args.domain == 0 and not args.robot:
+        parser.error("domain 0 is the real robot - use --robot IFACE instead")
     try:
+        if not args.sim and not args.robot:
+            from g1.detect import detect
+            kind, found = detect(args.domain, args.iface)
+            if kind is None:
+                print(found)
+                return
+            if kind == "robot":
+                args.robot = found
+                print(f"Found the REAL ROBOT's network on {found}.")
+            else:
+                print("Found the sim.")
         if args.robot:
             from g1.robot_player import run_robot  # the SDK is only imported when needed
             run_robot(args)
         else:
-            if args.domain == 0:
-                parser.error("domain 0 is the real robot - use --robot IFACE instead")
             from g1.sim_player import run_sim
             run_sim(args)
     except KeyboardInterrupt:
