@@ -8,30 +8,18 @@ import time
 import uuid
 
 from .gestures import BEACON, DISCOVERY_PORT
+from .netinfo import interfaces
 
 FORGET_SEC = 3.0  # a player not heard from for this long is gone
 
 
 def broadcast_addresses():
-    """The broadcast address of every network this computer is on (Linux), so a
-    computer with several networks (VM, Wi-Fi + cable) announces on all of them."""
+    """The broadcast address of every network this computer is on, so a computer
+    with several networks (VM, Wi-Fi + cable) announces on all of them."""
     found = {"<broadcast>"}
-    try:
-        import fcntl
-        import struct
-        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        for _, name in socket.if_nameindex():
-            try:
-                req = struct.pack("256s", name.encode()[:15])
-                res = fcntl.ioctl(probe.fileno(), 0x8919, req)  # SIOCGIFBRDADDR
-                ip = socket.inet_ntoa(res[20:24])
-                if ip not in ("0.0.0.0", "127.255.255.255"):
-                    found.add(ip)
-            except OSError:
-                pass  # interface without IPv4 broadcast (e.g. lo)
-        probe.close()
-    except Exception:  # not Linux, or anything odd: the default network only
-        pass
+    for _, _, brd in interfaces():
+        if brd and brd not in ("0.0.0.0", "127.255.255.255"):
+            found.add(brd)
     return sorted(found)
 
 
