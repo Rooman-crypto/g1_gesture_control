@@ -35,6 +35,9 @@ python3 g1_player.py --teleop                        # player
 python body_gestures.py --teleop --sim-host <VM IP>  # camera; add --mirror to mirror you
 ```
 
+Press `c` in teleop mode to calibrate it (3 poses: arms down, arms forward, goalpost).
+Arm speed: `g1_player.py --teleop --speed 0.8` (rad/s, default 1.2).
+
 In the camera window: `c` calibrate, `f` fullscreen, `q` quit.
 Pose model: `--model lite` (fastest), `full` (default) or `heavy` (most accurate, slowest);
 downloaded into `models/` the first time.

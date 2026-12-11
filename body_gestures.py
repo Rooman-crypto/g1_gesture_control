@@ -29,7 +29,7 @@ from collections import deque
 import cv2
 import mediapipe as mp
 
-from teleop import Teleop
+from teleop import Teleop, TeleopCalibrator
 
 TELEOP_PREFIX = "T "  # must match g1_player.py
 
@@ -673,7 +673,7 @@ def main():
             stable, raw = detector.update(f, now)
 
             calib_text = None
-            if calibrator is not None:
+            if calibrator is not None and tele is None:
                 calib_text = calibrator.update(f, now)
                 stable = "calibrating"  # don't send gestures while calibrating
                 if calibrator.done:
@@ -690,6 +690,10 @@ def main():
             if tele is not None:
                 # Teleoperation: send the arm angles every frame instead of gestures.
                 angles = tele.update(lm, world, now)
+                if calibrator is not None:  # teleop calibration (the robot keeps copying you)
+                    calib_text = calibrator.update(now)
+                    if calibrator.done:
+                        calibrator = None
                 msg = TELEOP_PREFIX + json.dumps(
                     {s: (None if a is None else [round(v, 4) for v in a])
                      for s, a in angles.items()})
@@ -723,7 +727,10 @@ def main():
             hint = "  (slow: try --model lite)" if detect_ms > 25 and args.model != "lite" else ""
             put(frame, f"camera {camera.fps:.0f} fps | processed {fps:.0f} fps | "
                 f"{args.model} model {detect_ms:.0f} ms{hint}", (int(20 * k), int(85 * k)), 0.55)
-            put(frame, f"{calib.source} | c = calibrate, f = fullscreen, q = quit",
+            source = calib.source
+            if tele is not None:
+                source = "teleop calibrated" if tele.calib else "teleop not calibrated"
+            put(frame, f"{source} | c = calibrate, f = fullscreen, q = quit",
                 (int(20 * k), int(115 * k)), 0.55)
             if f is not None:
                 debug = (
@@ -737,7 +744,7 @@ def main():
             if key == ord("q"):
                 break
             if key == ord("c") and calibrator is None:
-                calibrator = Calibrator(now)
+                calibrator = TeleopCalibrator(tele, now) if tele is not None else Calibrator(now)
             if key == ord("f"):
                 fullscreen = not fullscreen
                 cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN,

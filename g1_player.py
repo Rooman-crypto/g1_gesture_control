@@ -279,17 +279,20 @@ class GesturePlayer:
 
 # --- Teleoperation: follow the arm angles sent by body_gestures.py --teleop ----
 
-TELEOP_SPEED = 3.0    # rad/s: the fastest any arm joint may move (also limits jumps)
-REST_SPEED = 1.0      # rad/s: speed when going back to rest
+TELEOP_SPEED = 1.2    # rad/s: the fastest any arm joint may move (--speed changes it)
+FOLLOW_SEC = 0.3      # the arm covers ~63% of the remaining way in this time, so it
+                      #   slows down smoothly near the target instead of stopping hard
+REST_SPEED = 0.8      # rad/s: speed when going back to rest
 LOST_SEC = 0.5        # no angles for this long = tracking lost -> arms go to rest
 
 
 class TeleopFollower:
     """Moves the arms towards the latest received angles, never faster than
-    TELEOP_SPEED. An arm that is not tracked (or no messages at all) goes
+    `speed` (rad/s). An arm that is not tracked (or no messages at all) goes
     slowly back to rest."""
 
-    def __init__(self, start_pose):
+    def __init__(self, start_pose, speed=TELEOP_SPEED):
+        self.speed = speed
         self.lock = threading.Lock()
         self.pose = list(start_pose)
         self.targets = {"L": None, "R": None}  # [pitch, roll, yaw, elbow] or None
@@ -323,10 +326,12 @@ class TeleopFollower:
                     arm_name = "left" if side == "L" else "right"
                     print(f"{arm_name} arm: {'following you' if tracking else 'lost - back to rest'}")
                 goal = (target + [0.0, 0.0, 0.0]) if tracking else REST_POSE[offset:offset + 7]
-                max_step = (TELEOP_SPEED if tracking else REST_SPEED) * dt
+                max_step = (self.speed if tracking else REST_SPEED) * dt
+                follow = 1.0 - math.exp(-dt / FOLLOW_SEC) if tracking else 1.0
                 for i in range(7):
                     q = self.pose[offset + i]
-                    self.pose[offset + i] = q + max(-max_step, min(max_step, goal[i] - q))
+                    move = (goal[i] - q) * follow
+                    self.pose[offset + i] = q + max(-max_step, min(max_step, move))
             return list(self.pose)
 
 
@@ -374,7 +379,7 @@ def run_sim(args):
         mode_machine = 0
 
     if args.teleop:
-        player = TeleopFollower(start_q[ARM_START:])
+        player = TeleopFollower(start_q[ARM_START:], args.speed)
         threading.Thread(target=teleop_listener, args=(player, args.port), daemon=True).start()
     else:
         player = GesturePlayer(start_q[ARM_START:])
@@ -490,6 +495,8 @@ def main():
                         help="robot mode: enable all 16 actions, not just the basic ones")
     parser.add_argument("--teleop", action="store_true",
                         help="sim mode: copy your arms (camera: body_gestures.py --teleop)")
+    parser.add_argument("--speed", type=float, default=TELEOP_SPEED,
+                        help=f"teleop: fastest arm joint speed in rad/s (default {TELEOP_SPEED})")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
     parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
     parser.add_argument("--port", type=int, default=9870, help="UDP port to listen on")

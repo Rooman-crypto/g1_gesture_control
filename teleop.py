@@ -15,9 +15,18 @@ G1 arm joint chain (read from the robot model):
     shoulder yaw    about z       (twists the upper arm)
     elbow           about y       (+pi/2 = straight, 0 = bent 90 deg)
 Wrists are not measured (a webcam can't see how they turn) and stay at 0.
+
+Calibration (press c in teleop mode, 3 poses, saved in teleop_calibration.json):
+a webcam measures arm angles a bit wrong, differently for every person and
+camera position (e.g. straight arms often look slightly bent). We measure 3 poses
+whose robot angles we know, and fit for every joint
+    robot angle = scale * measured angle + offset.
 """
 
+import json
 import math
+import os
+import statistics
 
 # MediaPipe Pose keypoint numbers
 NOSE = 0
@@ -33,7 +42,7 @@ LIMITS = {  # (low, high) for pitch, roll, yaw, elbow, from the G1 model
 }
 
 VIS_MIN = 0.5        # shoulder, elbow and wrist must be at least this visible
-SMOOTH_SEC = 0.08    # smoothing time: bigger = steadier but slower to follow
+SMOOTH_SEC = 0.2     # smoothing time: bigger = steadier but slower to follow
 SIDEWAYS_HOLD = 0.3  # arm almost straight out sideways: pitch can't be measured,
                      #   so it is held (fully when the arm is exactly sideways)
 STRAIGHT_HOLD = 0.35  # arm almost straight: yaw (twist) can't be measured, held
@@ -174,8 +183,9 @@ class Teleop:
 
     def __init__(self, mirror_arms=False):
         self.mirror_arms = mirror_arms  # True: your left arm moves the robot's right arm
-        self.smoothed = {"L": None, "R": None}
+        self.smoothed = {"L": None, "R": None}  # measured angles, before calibration
         self.last_t = None
+        self.calib = load_calibration()
 
     def update(self, lm, world, t):
         dt = 0.03 if self.last_t is None else max(t - self.last_t, 1e-3)
@@ -211,10 +221,164 @@ class Teleop:
             else:
                 new = [q + k * angle_diff(r, q) for q, r in zip(prev, raw)]
             self.smoothed[side] = new
-            out[side] = new
+            out[side] = limit(side, apply_calibration(self.calib, side, new))
 
         if self.mirror_arms:
             left = out["R"] and limit("L", mirror(out["R"]))
             right = out["L"] and limit("R", mirror(out["L"]))
             out = {"L": left, "R": right}
         return out
+
+
+# --- calibration ----------------------------------------------------------------
+
+CALIB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "teleop_calibration.json")
+READY_SEC = 3.0   # countdown before each pose
+HOLD_SEC = 1.5    # how long each pose is measured
+SCALE_RANGE = (0.6, 1.6)  # a fitted scale outside this is surely a bad measurement
+JOINTS = ("pitch", "roll", "yaw", "elbow")
+
+# The 3 poses: (name, instruction, upper arm and forearm direction per arm).
+# Directions in the body frame: x forward, y left, z up.
+POSES = [
+    ("rest", "Arms straight down at your sides",
+     {"L": ((0, 0, -1), (0, 0, -1)), "R": ((0, 0, -1), (0, 0, -1))}),
+    ("forward", "Both arms straight forward",
+     {"L": ((1, 0, 0), (1, 0, 0)), "R": ((1, 0, 0), (1, 0, 0))}),
+    ("goalpost", "Upper arms out sideways, forearms straight up",
+     {"L": ((0, 1, 0), (0, 0, 1)), "R": ((0, -1, 0), (0, 0, 1))}),
+]
+# Which poses say something about each joint. Pitch can't be measured with the
+# arm sideways (goalpost); yaw is only defined with a bent elbow (goalpost) -
+# one pose, so yaw gets an offset only.
+USE = {"pitch": ("rest", "forward"), "roll": ("rest", "forward", "goalpost"),
+       "yaw": ("goalpost",), "elbow": ("rest", "forward", "goalpost")}
+
+
+def ideal_angles(side, pose_name):
+    """The robot angles that match a calibration pose exactly."""
+    upper, fore = dict((n, d) for n, _, d in POSES)[pose_name][side]
+    p, r, y, e = solve_angles(side, unit(upper), unit(fore))
+    if pose_name == "goalpost":
+        p = 0.0  # undefined there (not used); keeps the numbers tidy
+    return [p, r, y, e]
+
+
+def fit_line(measured, target):
+    """scale, offset with target = scale * measured + offset (least squares).
+    Poses too close together can't give a scale: then offset only."""
+    n = len(measured)
+    mm, mt = sum(measured) / n, sum(target) / n
+    var = sum((m - mm) ** 2 for m in measured)
+    scale = 1.0
+    if n >= 2 and var / n > 0.3 ** 2 / 4:  # poses at least ~0.3 rad apart
+        scale = sum((m - mm) * (t - mt) for m, t in zip(measured, target)) / var
+        scale = clamp(scale, *SCALE_RANGE)
+    return scale, mt - scale * mm
+
+
+def make_calibration(measured):
+    """measured = {pose_name: {"L": angles, "R": angles}} -> calibration dict
+    {"L": [[scale, offset] x 4], "R": ...}."""
+    calib = {}
+    for side in ("L", "R"):
+        calib[side] = []
+        for j, joint in enumerate(JOINTS):
+            names = USE[joint]
+            m = [measured[n][side][j] for n in names]
+            t = [ideal_angles(side, n)[j] for n in names]
+            calib[side].append(list(fit_line(m, t)))
+    return calib
+
+
+def apply_calibration(calib, side, angles):
+    if calib is None:
+        return list(angles)
+    return [s * v + o for v, (s, o) in zip(angles, calib[side])]
+
+
+def load_calibration():
+    try:
+        with open(CALIB_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return {s: [[float(a), float(b)] for a, b in data[s]] for s in ("L", "R")}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def save_calibration(calib):
+    with open(CALIB_PATH, "w", encoding="utf-8") as fh:
+        json.dump(calib, fh, indent=1)
+
+
+def check_pose(pose_name, side, a):
+    """Rough check that the person really did the pose. Returns a problem or None."""
+    p, r, y, e = a
+    out = r if side == "L" else -r  # + = arm out to the side
+    if pose_name == "rest" and abs(p) > 0.8:
+        return "arms were not down, again"
+    if pose_name == "forward" and not -2.4 < p < -0.7:
+        return "arms were not forward, again"
+    if pose_name == "goalpost" and (out < 0.7 or e > 1.0):
+        return "upper arms not sideways or elbows not bent, again"
+    return None
+
+
+class TeleopCalibrator:
+    """Guides you through the 3 POSES and gives `tele` a new calibration.
+    Call update() every frame, after tele.update(); returns the text to show."""
+
+    def __init__(self, tele, t):
+        self.tele = tele
+        self.step = 0
+        self.step_start = t
+        self.samples = []
+        self.measured = {}
+        self.message = ""
+        self.done = False
+
+    def update(self, t):
+        name, instruction, _ = POSES[self.step]
+        elapsed = t - self.step_start
+        head = f"TELEOP CALIBRATION {self.step + 1}/{len(POSES)}: {instruction}"
+        if elapsed < READY_SEC:
+            again = f"  [{self.message}]" if self.message else ""
+            return f"{head}  ({math.ceil(READY_SEC - elapsed)}){again}"
+        sm = self.tele.smoothed
+        if sm["L"] is not None and sm["R"] is not None:
+            self.samples.append((list(sm["L"]), list(sm["R"])))
+        if elapsed < READY_SEC + HOLD_SEC:
+            return f"{head}  - hold still..."
+
+        problem = self.finish_step(name)
+        self.message = problem or ""
+        if problem:
+            print("Teleop calibration:", problem)
+        else:
+            self.step += 1
+        self.samples = []
+        self.step_start = t
+        if self.step == len(POSES):
+            calib = make_calibration(self.measured)
+            save_calibration(calib)
+            self.tele.calib = calib
+            self.done = True
+            print(f"Teleop calibration saved to {CALIB_PATH}:")
+            for side in ("L", "R"):
+                print(f"  {side}: " + ", ".join(
+                    f"{j} x{s:.2f} {math.degrees(o):+.0f}deg"
+                    for j, (s, o) in zip(JOINTS, calib[side])))
+        return f"TELEOP CALIBRATION: {problem}" if problem else "TELEOP CALIBRATION: ok"
+
+    def finish_step(self, name):
+        if len(self.samples) < 10:
+            return "could not see both arms, again"
+        result = {}
+        for i, side in enumerate(("L", "R")):
+            a = [statistics.median(s[i][j] for s in self.samples) for j in range(4)]
+            problem = check_pose(name, side, a)
+            if problem:
+                return problem
+            result[side] = a
+        self.measured[name] = result
+        return None
