@@ -9,3 +9,4 @@ models/
 # Calibration: one person, one camera position
 calibration.json
 teleop_calibration.json
+.vscode
