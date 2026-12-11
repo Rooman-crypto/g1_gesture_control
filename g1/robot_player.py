@@ -10,7 +10,7 @@ from unitree_sdk2py.g1.arm.g1_arm_action_client import G1ArmActionClient, action
 from .gestures import NAME_BY_ID
 from .inputs import start_inputs
 
-# Start with the same gestures as in the sim; --all enables every action.
+# The basic actions, tested on the robot; --all enables all 16.
 ROBOT_DEFAULT = ["release arm", "hands up", "right hand up", "hug", "high five", "high wave"]
 
 # Actions that stay in their pose: the example holds them 2 s, then releases the arm.
