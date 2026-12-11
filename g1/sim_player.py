@@ -1,0 +1,147 @@
+"""SIM mode: low-level joint commands on rt/lowcmd, 500 times a second.
+For unitree_mujoco only - never the real robot: it would command every motor,
+legs included, and take over from the balance controller."""
+
+import math
+import threading
+import time
+
+from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
+from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
+from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
+from unitree_sdk2py.utils.crc import CRC
+
+from .inputs import start_inputs
+from .sim_poses import SIM_GESTURES, REST_POSE
+from .teleop_follower import TeleopFollower, teleop_listener
+
+NUM_MOTORS = 29
+ARM_START = 15          # motor index of left_shoulder_pitch; 15..28 are the arms
+CONTROL_DT = 0.002      # 500 Hz, like Unitree's examples
+START_SECONDS = 2.0     # time to move the arms to rest at startup
+
+# Stiffness (kp) and damping (kd) per motor, from Unitree's g1_low_level_example.
+KP = [60, 60, 60, 100, 40, 40,   # left leg
+      60, 60, 60, 100, 40, 40,   # right leg
+      60, 40, 40,                # waist
+      40, 40, 40, 40, 40, 40, 40,  # left arm
+      40, 40, 40, 40, 40, 40, 40]  # right arm
+KD = [1, 1, 1, 2, 1, 1,
+      1, 1, 1, 2, 1, 1,
+      1, 1, 1,
+      1, 1, 1, 1, 1, 1, 1,
+      1, 1, 1, 1, 1, 1, 1]
+
+def smooth(t):
+    """0..1 -> 0..1 with a gentle start and stop (no jerks)."""
+    return 0.5 - 0.5 * math.cos(math.pi * t)
+
+
+class GesturePlayer:
+    """Turns a list of keyframes into arm joint targets over time.
+    New gestures are ignored while one is playing."""
+
+    def __init__(self, start_pose):
+        self.available = list(SIM_GESTURES)
+        self.lock = threading.Lock()
+        self.pose = list(start_pose)  # current arm target (14 values)
+        self.keys = [(START_SECONDS, REST_POSE)]
+        self.from_pose = list(start_pose)
+        self.key_start = None
+        self.name = "startup"
+
+    def busy(self):
+        with self.lock:
+            return bool(self.keys)
+
+    def play(self, name):
+        """Start a gesture. Returns a message saying what happened."""
+        with self.lock:
+            if self.keys:
+                return f"busy with '{self.name}', ignored '{name}'"
+            if name not in SIM_GESTURES:
+                return f"'{name}' is not available in the sim (yet)"
+            self.keys = list(SIM_GESTURES[name])
+            self.from_pose = list(self.pose)
+            self.key_start = None
+            self.name = name
+            return f"playing '{name}'"
+
+    def step(self, now):
+        """Return the arm target for time `now` (seconds)."""
+        with self.lock:
+            if not self.keys:
+                return self.pose
+            if self.key_start is None:
+                self.key_start = now
+            seconds, target = self.keys[0]
+            t = min((now - self.key_start) / seconds, 1.0)
+            s = smooth(t)
+            self.pose = [a + (b - a) * s for a, b in zip(self.from_pose, target)]
+            if t >= 1.0:  # this keyframe is done, go to the next one
+                self.keys.pop(0)
+                self.from_pose = list(target)
+                self.key_start = now
+                if not self.keys:
+                    print(f"done: '{self.name}'")
+            return self.pose
+
+def run_sim(args):
+    ChannelFactoryInitialize(args.domain, args.iface)
+
+    # Read the robot state once, to know where the joints are right now.
+    state = {}
+
+    def on_state(msg):
+        state["msg"] = msg
+
+    sub = ChannelSubscriber("rt/lowstate", LowState_)
+    sub.Init(on_state, 10)
+    pub = ChannelPublisher("rt/lowcmd", LowCmd_)
+    pub.Init()
+
+    print("Waiting for rt/lowstate (is unitree_mujoco running?) ...")
+    t0 = time.time()
+    while "msg" not in state and time.time() - t0 < 5.0:
+        time.sleep(0.05)
+    if "msg" in state:
+        msg = state["msg"]
+        start_q = [msg.motor_state[i].q for i in range(NUM_MOTORS)]
+        mode_machine = msg.mode_machine
+        print("Got robot state.")
+    else:
+        print("No robot state received - starting from zero pose.")
+        start_q = [0.0] * NUM_MOTORS
+        mode_machine = 0
+
+    if args.teleop:
+        player = TeleopFollower(start_q[ARM_START:], CONTROL_DT, args.speed)
+        threading.Thread(target=teleop_listener, args=(player, args.port), daemon=True).start()
+    else:
+        player = GesturePlayer(start_q[ARM_START:])
+        start_inputs(player, args.port)
+
+    cmd = unitree_hg_msg_dds__LowCmd_()
+    crc = CRC()
+    legs_and_waist = start_q[:ARM_START]  # hold legs and waist where they are
+
+    next_tick = time.perf_counter()
+    while True:
+        arms = player.step(time.perf_counter())
+        targets = legs_and_waist + list(arms)
+
+        cmd.mode_pr = 0  # PR mode: pitch/roll ankle control, as in the examples
+        cmd.mode_machine = mode_machine
+        for i in range(NUM_MOTORS):
+            m = cmd.motor_cmd[i]
+            m.mode = 1  # 1 = motor enabled
+            m.q = targets[i]
+            m.dq = 0.0
+            m.tau = 0.0
+            m.kp = KP[i]
+            m.kd = KD[i]
+        cmd.crc = crc.Crc(cmd)
+        pub.Write(cmd)
+
+        next_tick += CONTROL_DT
+        time.sleep(max(0.0, next_tick - time.perf_counter()))
