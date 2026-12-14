@@ -12,6 +12,7 @@ python3 player.py                  # finds the sim or the real robot by itself
 python3 player.py --sim            # or say which
 python3 player.py --robot eth0
                                    # every run is logged to logs/ (--no-log: don't)
+python3 plot_log.py                # graphs of the newest log (needs matplotlib)
 
 # camera
 python camera.py                   # show a gesture, the robot does it
