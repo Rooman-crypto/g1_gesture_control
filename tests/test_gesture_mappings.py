@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from g1.detector import Arm, GestureDetector
+from g1.detector import Arm, GestureDetector, measure
 from g1.hands import classify_single_frame_pose
 
 
@@ -114,6 +114,16 @@ class GestureMappingTests(unittest.TestCase):
         f = body_frame(right=arm("CHEST", across=0.0))
         with patch.object(detector, "waving", return_value=True):
             self.assertEqual(detector.classify(f), "reject")
+
+    def test_measure_with_a_person_in_view(self):
+        # A whole body, so measure() runs all of its code (not just the early "no person" return).
+        lm = [SimpleNamespace(x=0.5, y=0.5, z=0.0, visibility=0.99) for _ in range(33)]
+        lm[11].x, lm[12].x = 0.62, 0.38             # shoulders 150 px apart
+        lm[13].y = lm[14].y = 0.65                  # elbows
+        lm[15].y = lm[16].y = 0.8                   # wrists: arms down
+        f = measure(lm, lm, 640, 480)
+        self.assertIsNotNone(f)
+        self.assertEqual(GestureDetector().classify(f), "none")
 
 
 if __name__ == "__main__":
