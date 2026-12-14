@@ -16,6 +16,7 @@ python3 player.py --robot eth0
 python camera.py                   # show a gesture, the robot does it
 python camera.py teleop            # the robot copies your arms
 python camera.py --host 10.0.0.5   # only if the player isn't found by itself
+python hands.py                    # hand signs instead (list in g1/hands.py)
 ```
 
 Keys in the camera window: `c` calibrate, `x` delete the teleop calibration, `f` fullscreen, `q` quit.

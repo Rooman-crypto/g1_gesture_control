@@ -29,18 +29,22 @@ BODY_CONNECTIONS = [
     (MOUTH_L, MOUTH_R),
 ]
 
-def model_path(name):
-    """Path of the model file (lite / full / heavy). Downloads it the first
-    time; saves to a temp name first, so a broken download never leaves a
-    half file behind."""
-    path = os.path.join(MODELS_DIR, f"pose_landmarker_{name}.task")
+def download(filename, url):
+    """Path of a model file in models/. Downloads it the first time; saves to
+    a temp name first, so a broken download never leaves a half file behind."""
+    path = os.path.join(MODELS_DIR, filename)
     if not os.path.exists(path):
         os.makedirs(MODELS_DIR, exist_ok=True)
-        print(f"Downloading {os.path.basename(path)}...")
+        print(f"Downloading {filename}...")
         tmp = path + ".part"
-        urllib.request.urlretrieve(MODEL_URL.format(name), tmp)
+        urllib.request.urlretrieve(url, tmp)
         os.replace(tmp, path)
     return path
+
+
+def model_path(name):
+    """Path of the pose model file (lite / full / heavy)."""
+    return download(f"pose_landmarker_{name}.task", MODEL_URL.format(name))
 
 def draw_body(frame, lm):
     h, w = frame.shape[:2]
