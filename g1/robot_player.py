@@ -10,6 +10,7 @@ from unitree_sdk2py.g1.arm.g1_arm_action_client import G1ArmActionClient, action
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 
 from .gestures import NAME_BY_ID
+from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
 from .robot_teleop import RobotTeleop, ARM_SDK_DT
@@ -119,6 +120,7 @@ def run_robot(args):
 
     arms = RobotArms(ActionPlayer(client, list(NAME_BY_ID.values())), teleop)
     start_inputs(arms, args.port)
+    Dashboard("robot", monitor, arms, args.dashboard).start()
     try:
         next_tick = time.perf_counter()
         while True:

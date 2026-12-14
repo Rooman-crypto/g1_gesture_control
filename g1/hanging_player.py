@@ -17,6 +17,7 @@ from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
+from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
 from .sim_player import (SimArms, send, KP, KD, NUM_MOTORS, ARM_START, CONTROL_DT,
@@ -93,6 +94,7 @@ def run_hanging(args):
 
     player = SimArms(start_q[ARM_START:], args.speed, gestures=False)
     start_inputs(player, args.port)
+    Dashboard("hanging", monitor, player, args.dashboard).start()
     print("STOP: press SELECT on the remote, or Ctrl+C here - the robot goes limp.")
 
     cmd = unitree_hg_msg_dds__LowCmd_()

@@ -13,7 +13,8 @@ angles (camera.py teleop) - they switch by themselves. You can also type a
 gesture name or id in this terminal ('list' shows them).
 
 Every run is logged to logs/ (joints, torques, temperatures, tilt), with a
-status line every few seconds and a summary at the end.
+status line every few seconds and a summary at the end. The dashboard
+(a web page, the link is printed at the start) shows it all live.
 
 Sim: low-level joint commands on rt/lowcmd (every motor). Never used on the
 real robot, it would take over from its balance controller. Robot: premade
@@ -24,6 +25,7 @@ off the ground), teleop only; SELECT on the remote or Ctrl+C makes it go limp.
 
 import argparse
 
+from g1.dashboard import DEFAULT_PORT as DASHBOARD_PORT
 from g1.gestures import DEFAULT_PORT
 from g1.teleop_follower import TELEOP_SPEED
 
@@ -42,6 +44,8 @@ def main():
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
     parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port to listen on")
+    parser.add_argument("--dashboard", type=int, default=DASHBOARD_PORT, metavar="PORT",
+                        help=f"web dashboard port (default {DASHBOARD_PORT}, 0 = no dashboard)")
     parser.add_argument("--no-log", action="store_true",
                         help="don't write a log to logs/ (every run is logged by default)")
     args = parser.parse_args()

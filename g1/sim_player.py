@@ -11,6 +11,7 @@ from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
+from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
 from .sim_poses import SIM_GESTURES, REST_POSE
@@ -190,6 +191,7 @@ def run_sim(args):
 
     player = SimArms(start_q[ARM_START:], args.speed)
     start_inputs(player, args.port)
+    Dashboard("sim", monitor, player, args.dashboard).start()
 
     cmd = unitree_hg_msg_dds__LowCmd_()
     crc = CRC()

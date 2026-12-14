@@ -9,6 +9,9 @@ from .gestures import NAME_BY_ID, TELEOP_PREFIX, to_gesture_name
 
 PENDING_SEC = 3.0  # a gesture seen while busy is still played if the robot is free within this time
 
+# The camera's last message, for the dashboard: when (time.monotonic()) and what.
+CAMERA = {"last": None, "what": None}
+
 
 class CameraTrigger:
     """Decides when a camera gesture is played.
@@ -66,6 +69,8 @@ def udp_listener(player, port):
     while True:
         data, _ = sock.recvfrom(4096)
         text = data.decode("utf-8", "ignore")
+        CAMERA["what"] = "arm angles" if text.startswith(TELEOP_PREFIX) else text.strip()[:40]
+        CAMERA["last"] = time.monotonic()
         if text.startswith(TELEOP_PREFIX):
             if on_teleop is not None:
                 on_teleop(text[len(TELEOP_PREFIX):])

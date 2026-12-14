@@ -3,8 +3,10 @@ status line, warns about hot motors and a low battery, and prints a summary
 at the end. It only reports - except when an ARM motor gets too hot, then
 teleop stops until it cools down (the robot keeps standing)."""
 
+import collections
 import csv
 import os
+import threading
 import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder
@@ -26,6 +28,8 @@ TEMP_OK = 70       # °C: ... until all arm motors are below this again
 VOLT_WARN = 44.0   # V: battery low warning (motor supply voltage)
 STATUS_SEC = 10.0  # a status line this often
 LOG_SEC = 0.02     # a log row this often (50 per second)
+SNAPSHOT_SEC = 0.1  # the dashboard's picture of the robot is updated this often
+HISTORY_SEC = 30    # the dashboard's graphs show this much
 
 
 def column(name):
@@ -63,6 +67,16 @@ class Monitor:
         self.warned_temp = set()
         self.warned_err = set()
         self.warned_volt = False
+        self.snapshot = None   # the latest numbers, for the dashboard
+        self.next_snapshot = 0.0
+        self.history = collections.deque(maxlen=int(HISTORY_SEC / SNAPSHOT_SEC) + 10)
+        self.history_lock = threading.Lock()
+        self.events = collections.deque(maxlen=30)  # (clock time, warning text)
+
+    def warn(self, text):
+        """Print a warning and keep it for the dashboard."""
+        print(text)
+        self.events.append((time.strftime("%H:%M:%S"), text))
 
     def on_state(self, msg):
         self.state = msg
@@ -79,7 +93,8 @@ class Monitor:
         except Exception as e:  # pylint: disable=broad-except
             self.broken = True
             self.too_hot = False
-            print(f"WARNING: monitor stopped ({type(e).__name__}: {e}) - no more log or temperatures")
+            self.warn(f"WARNING: monitor stopped ({type(e).__name__}: {e}) - "
+                      "no more log or temperatures")
 
     def _tick(self, mode, targets, arms_cmd, weight):
         now = time.monotonic()
@@ -121,6 +136,20 @@ class Monitor:
                 self.file.flush()
                 self.last_flush = now
 
+        if now >= self.next_snapshot:
+            self.next_snapshot = now + SNAPSHOT_SEC
+            self.snapshot = {  # replaced as a whole, so readers never see half of it
+                "time": now, "t": round(now - self.t0, 2), "mode": mode, "weight": weight,
+                "q": [round(m.q, 4) for m in motors],
+                "tau": [round(m.tau_est, 2) for m in motors],
+                "temp": temps, "err": [m.motorstate for m in motors],
+                "targets": targets, "cmd": [round(v, 4) for v in arms_cmd] if arms_cmd else None,
+                "rpy": [round(v, 4) for v in rpy], "volt": volt and round(volt, 2),
+                "too_hot": self.too_hot,
+            }
+            with self.history_lock:
+                self.history.append(self.snapshot)
+
         if now - self.last_status >= STATUS_SEC:
             self.last_status = now
             hot = max(range(NUM_MOTORS), key=lambda i: temps[i])
@@ -129,28 +158,33 @@ class Monitor:
                 text += f" | battery {volt:.1f} V"
             print(text + f" | tilt {tilt:.1f}°")
 
+    def recent(self):
+        """The snapshots of the last HISTORY_SEC seconds (for a newly opened dashboard)."""
+        with self.history_lock:
+            return list(self.history)
+
     def _check(self, motors, temps, volt):
         for i, t in enumerate(temps):
             if t >= TEMP_WARN and i not in self.warned_temp:
                 self.warned_temp.add(i)
-                print(f"WARNING: {JOINT_NAMES[i]} is hot: {t}°C")
+                self.warn(f"WARNING: {JOINT_NAMES[i]} is hot: {t}°C")
             elif t < TEMP_WARN - 5:
                 self.warned_temp.discard(i)
         hottest_arm = max(ARM_MOTORS, key=lambda i: temps[i])
         if not self.too_hot and temps[hottest_arm] >= TEMP_STOP:
             self.too_hot = True
-            print(f"TOO HOT: {JOINT_NAMES[hottest_arm]} {temps[hottest_arm]}°C - teleop stops "
-                  f"until the arms are below {TEMP_OK}°C")
+            self.warn(f"TOO HOT: {JOINT_NAMES[hottest_arm]} {temps[hottest_arm]}°C - teleop stops "
+                      f"until the arms are below {TEMP_OK}°C")
         elif self.too_hot and temps[hottest_arm] < TEMP_OK:
             self.too_hot = False
-            print("Arm motors cooled down - teleop works again")
+            self.warn("Arm motors cooled down - teleop works again")
         for i, m in enumerate(motors):
             if m.motorstate and i not in self.warned_err:
                 self.warned_err.add(i)
-                print(f"WARNING: {JOINT_NAMES[i]} reports error flags {m.motorstate:#x}")
+                self.warn(f"WARNING: {JOINT_NAMES[i]} reports error flags {m.motorstate:#x}")
         if volt is not None and volt < VOLT_WARN and not self.warned_volt:
             self.warned_volt = True
-            print(f"WARNING: battery low: {volt:.1f} V")
+            self.warn(f"WARNING: battery low: {volt:.1f} V")
 
     def close(self):
         """Print the summary and close the log."""

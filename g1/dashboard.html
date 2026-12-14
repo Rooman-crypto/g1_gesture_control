@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G1 dashboard</title>
+<style>
+  :root {
+    --bg: #0f1218; --card: #171b23; --line: #262c38; --text: #dfe3ea; --dim: #8b93a5;
+    --ok: #4cc38a; --warn: #e5b843; --bad: #ec5f67; --blue: #5b9cf5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+           padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card);
+           position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 650; }
+  .pill { padding: 3px 10px; border-radius: 999px; background: #222836; color: var(--text);
+          white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .pill b { font-weight: 600; }
+  .pill.ok { background: #173327; color: #8be0b4; }
+  .pill.warn { background: #3a3119; color: #f3d27c; }
+  .pill.bad { background: #3d1c20; color: #ff9da3; }
+  .kind { font-weight: 700; letter-spacing: .04em; }
+  .kind.sim { background: #1d2a44; color: #9cc1ff; }
+  .kind.robot { background: #3a2a14; color: #ffc27a; }
+  .kind.hanging { background: #2f1f40; color: #d3a8ff; }
+  .grow { flex: 1; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; padding: 14px 16px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim);
+             margin: 0 0 8px; font-weight: 600; }
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-content: start; }
+  @media (max-width: 700px) { .charts { grid-template-columns: 1fr; } }
+  .charts canvas { width: 100%; height: 210px; display: block; }
+  .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+  th, td { padding: 3px 6px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { color: var(--dim); font-weight: 500; border-bottom: 1px solid var(--line); }
+  tr.group td { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
+                padding-top: 9px; text-align: left; }
+  td.warn { color: var(--warn); font-weight: 600; }
+  td.bad { color: var(--bad); font-weight: 700; }
+  td.dim { color: #556; }
+  #events { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; font-size: 13px; }
+  #events li { padding: 4px 0; border-bottom: 1px solid var(--line); }
+  #events li time { color: var(--dim); margin-right: 8px; font-variant-numeric: tabular-nums; }
+  #events .none { color: var(--dim); }
+  .note { color: var(--dim); font-size: 12px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>G1</h1>
+  <span id="kind" class="pill kind">…</span>
+  <span id="activity" class="pill">…</span>
+  <span id="camera" class="pill">camera …</span>
+  <span class="grow"></span>
+  <span id="battery" class="pill">battery –</span>
+  <span id="tilt" class="pill">tilt –</span>
+  <span id="hottest" class="pill">hottest –</span>
+  <span id="conn" class="pill">connecting…</span>
+</header>
+
+<main id="live">
+  <section class="charts">
+    <div class="card"><canvas id="c-left"></canvas></div>
+    <div class="card"><canvas id="c-right"></canvas></div>
+    <div class="card"><canvas id="c-legs"></canvas></div>
+    <div class="card"><canvas id="c-tilt"></canvas></div>
+    <div class="card"><canvas id="c-torque"></canvas></div>
+    <div class="card"><canvas id="c-temp"></canvas></div>
+  </section>
+  <section class="side">
+    <div class="card">
+      <h2>Warnings</h2>
+      <ul id="events"><li class="none">none</li></ul>
+    </div>
+    <div class="card">
+      <h2>Joints</h2>
+      <table>
+        <thead><tr><th>joint</th><th>angle °</th><th>target °</th><th>torque Nm</th><th>temp °C</th></tr></thead>
+        <tbody id="joints"></tbody>
+      </table>
+      <div class="note">Target: what the player commands (arms). Errors show as ⚠ after the name.</div>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const DEG = 57.2958;
+const LIVE_SEC = 30;  // the live graphs show this many seconds
+const COLORS = ["#5b9cf5", "#f2a25c", "#62c98f", "#e86a74", "#b391f2", "#d9cd5e"];
+const ARM = ["shoulder pitch", "shoulder roll", "shoulder yaw", "elbow"];
+const GROUPS = [["left leg", 0, 6], ["right leg", 6, 12], ["waist", 12, 15],
+                ["left arm", 15, 22], ["right arm", 22, 29]];
+let info = null;      // /api/info: joint names, thresholds
+let hist = [];        // the robot's recent snapshots, for the live graphs
+let dirty = true;     // redraw the graphs at the next frame
+const $ = id => document.getElementById(id);
+
+// ---------- charts (plain canvas, nothing to download) ----------
+function niceStep(x) {
+  const p = Math.pow(10, Math.floor(Math.log10(x)));
+  const n = x / p;
+  return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p;
+}
+function fmt(v, step) {
+  if (Math.abs(v) < step / 1e6) v = 0;  // no "-0.0"
+  return v.toFixed(Math.max(0, -Math.floor(Math.log10(step) + 1e-9)));
+}
+// series: [{label, color, dash, t: [...], v: [...]}]; spans: [[t0, t1]] shaded (teleop on)
+function drawChart(canvas, title, series, t0, t1, spans) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  }
+  const c = canvas.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, W, H);
+  const L = 44, R = 8, T = 26, B = 20, w = W - L - R, h = H - T - B;
+  let lo = Infinity, hi = -Infinity;
+  for (const s of series) for (const v of s.v) if (v != null && isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  if (!isFinite(lo)) { lo = 0; hi = 1; }
+  const span = Math.max(hi - lo, 1e-3 + Math.abs(hi) * 0.05);
+  const mid = (hi + lo) / 2;
+  lo = mid - span * 0.55; hi = mid + span * 0.55;
+  if (t1 <= t0) t1 = t0 + 1;
+  const x = t => L + (t - t0) / (t1 - t0) * w;
+  const y = v => T + (hi - v) / (hi - lo) * h;
+
+  c.fillStyle = "rgba(91,156,245,0.07)";
+  for (const [a, b] of spans || []) {
+    const xa = Math.max(L, x(a)), xb = Math.min(L + w, x(b));
+    if (xb > xa) c.fillRect(xa, T, xb - xa, h);
+  }
+  c.font = "11px system-ui, sans-serif"; c.lineWidth = 1; c.strokeStyle = "#262c38"; c.fillStyle = "#7d859a";
+  const vs = niceStep((hi - lo) / 4);
+  c.textAlign = "right"; c.textBaseline = "middle";
+  for (let v = Math.ceil(lo / vs) * vs; v <= hi; v += vs) {
+    const yy = Math.round(y(v)) + 0.5;
+    c.beginPath(); c.moveTo(L, yy); c.lineTo(L + w, yy); c.stroke();
+    c.fillText(fmt(v, vs), L - 6, yy);
+  }
+  const ts = niceStep((t1 - t0) / 6);
+  c.textAlign = "center"; c.textBaseline = "top";
+  for (let t = Math.ceil(t0 / ts) * ts; t <= t1; t += ts) {
+    const xx = Math.round(x(t)) + 0.5;
+    c.beginPath(); c.moveTo(xx, T); c.lineTo(xx, T + h); c.stroke();
+    c.fillText(fmt(t, ts) + " s", xx, T + h + 4);
+  }
+  for (const s of series) {
+    c.strokeStyle = s.color; c.lineWidth = s.dash ? 1.2 : 1.8; c.setLineDash(s.dash ? [5, 4] : []);
+    c.beginPath();
+    let pen = false;
+    for (let i = 0; i < s.t.length; i++) {
+      const v = s.v[i];
+      if (v == null || !isFinite(v)) { pen = false; continue; }
+      const X = x(s.t[i]), Y = y(v);
+      if (pen) c.lineTo(X, Y); else { c.moveTo(X, Y); pen = true; }
+    }
+    c.stroke();
+  }
+  c.setLineDash([]);
+  c.textAlign = "left"; c.textBaseline = "alphabetic";
+  c.font = "600 12px system-ui, sans-serif"; c.fillStyle = "#dfe3ea";
+  c.fillText(title, 4, 15);
+  let lx = 12 + c.measureText(title).width;
+  c.font = "11px system-ui, sans-serif";
+  for (const s of series) {
+    if (s.dash || !s.label) continue;
+    const tw = c.measureText(s.label).width;
+    if (lx + tw + 16 > W) break;
+    c.fillStyle = s.color; c.fillRect(lx, 9, 10, 3);
+    c.fillStyle = "#aab2c2"; c.fillText(s.label, lx + 14, 15);
+    lx += tw + 24;
+  }
+}
+
+// rows: [{t, mode, q[29], tau[29], temp[29], rpy[3], targets {L, R}}] - live or from a log
+function teleopSpans(rows) {
+  const spans = []; let start = null;
+  for (const r of rows) {
+    const on = (r.mode || "").startsWith("teleop");
+    if (on && start === null) start = r.t;
+    if (!on && start !== null) { spans.push([start, r.t]); start = null; }
+  }
+  if (start !== null && rows.length) spans.push([start, rows[rows.length - 1].t]);
+  return spans;
+}
+function drawAll(prefix, rows, t0, t1) {
+  const t = rows.map(r => r.t), spans = teleopSpans(rows);
+  const col = (f) => rows.map(f);
+  const joint = (i, label, k, unit = DEG) => ({ label, color: COLORS[k], t, v: col(r => r.q ? r.q[i] * unit : null) });
+  for (const [side, base, id] of [["L", 15, "left"], ["R", 22, "right"]]) {
+    const series = [];
+    ARM.forEach((name, k) => {
+      series.push(joint(base + k, name, k));
+      series.push({ color: COLORS[k], dash: true, t,
+                    v: col(r => r.targets && r.targets[side] ? r.targets[side][k] * DEG : null) });
+    });
+    drawChart($(prefix + id), `${side === "L" ? "Left" : "Right"} arm °  (dashed = camera)`, series, t0, t1, spans);
+  }
+  const legs = [[3, "L knee"], [9, "R knee"], [4, "L ankle pitch"], [10, "R ankle pitch"], [1, "L hip roll"], [7, "R hip roll"]];
+  drawChart($(prefix + "legs"), "Legs °", legs.map(([i, n], k) => joint(i, n, k)), t0, t1, spans);
+  drawChart($(prefix + "tilt"), "Body tilt °", [
+    { label: "roll", color: COLORS[0], t, v: col(r => r.rpy ? r.rpy[0] * DEG : null) },
+    { label: "pitch", color: COLORS[1], t, v: col(r => r.rpy ? r.rpy[1] * DEG : null) }], t0, t1, spans);
+  const tq = [[15, "L sh pitch"], [16, "L sh roll"], [18, "L elbow"], [22, "R sh pitch"], [23, "R sh roll"], [25, "R elbow"]];
+  drawChart($(prefix + "torque"), "Arm torque Nm",
+            tq.map(([i, n], k) => ({ label: n, color: COLORS[k], t, v: col(r => r.tau ? r.tau[i] : null) })), t0, t1, spans);
+  const names = info ? info.joints : [];
+  const peak = names.map((_, i) => Math.max(-1, ...rows.map(r => r.temp ? r.temp[i] : -1)));
+  const hottest = names.map((_, i) => i).sort((a, b) => peak[b] - peak[a]).slice(0, 6);
+  drawChart($(prefix + "temp"), "Hottest motors °C",
+            hottest.map((i, k) => ({ label: names[i], color: COLORS[k], t, v: col(r => r.temp ? r.temp[i] : null) })), t0, t1, spans);
+}
+
+// ---------- the header and the joint table ----------
+function pill(id, text, cls) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = "pill" + (cls ? " " + cls : "") + (id === "kind" ? " kind " + (info ? info.kind : "") : "");
+}
+function activityText(a) {
+  if (a.startsWith("action:") || a.startsWith("gesture:")) return "playing " + a.split(":").slice(1).join(":");
+  return { "teleop:in": "teleop (taking the arms)", "teleop:on": "teleop", "teleop:out": "teleop (giving the arms back)" }[a] || a;
+}
+function buildTable() {
+  const body = $("joints");
+  body.innerHTML = "";
+  for (const [title, a, b] of GROUPS) {
+    const g = body.insertRow(); g.className = "group";
+    const cell = g.insertCell(); cell.colSpan = 5; cell.textContent = title;
+    for (let i = a; i < b; i++) {
+      const r = body.insertRow(); r.id = "j" + i;
+      r.insertCell().textContent = info.joints[i].replace(/^[LR] /, "");
+      for (let k = 0; k < 4; k++) r.insertCell();
+    }
+  }
+}
+function fillTable(s) {
+  for (let i = 0; i < 29; i++) {
+    const cells = $("j" + i).cells;
+    const name = info.joints[i].replace(/^[LR] /, "");
+    cells[0].textContent = s.err[i] ? name + " ⚠" : name;
+    cells[0].className = s.err[i] ? "bad" : "";
+    cells[1].textContent = (s.q[i] * DEG).toFixed(1);
+    const target = i >= 15 && s.cmd ? s.cmd[i - 15] : null;
+    cells[2].textContent = target == null ? "–" : (target * DEG).toFixed(1);
+    cells[2].className = target == null ? "dim" : "";
+    cells[3].textContent = s.tau[i].toFixed(1);
+    cells[4].textContent = s.temp[i];
+    cells[4].className = s.temp[i] >= info.temp_stop ? "bad" : s.temp[i] >= info.temp_warn ? "warn" : "";
+  }
+}
+function fillEvents(events) {
+  const ul = $("events");
+  const key = JSON.stringify(events);
+  if (ul.dataset.key === key) return;
+  ul.dataset.key = key;
+  ul.innerHTML = events.length ? "" : '<li class="none">none</li>';
+  for (const [when, text] of events.slice().reverse()) {
+    const li = document.createElement("li");
+    li.innerHTML = "<time></time><span></span>";
+    li.firstChild.textContent = when; li.lastChild.textContent = text;
+    ul.appendChild(li);
+  }
+}
+function show(st) {
+  pill("activity", activityText(st.activity), st.activity.startsWith("teleop") ? "ok" : "");
+  if (!st.camera) pill("camera", "camera: not heard yet", "");
+  else if (st.camera.ago > 2) pill("camera", `camera: silent for ${Math.round(st.camera.ago)} s`, "warn");
+  else pill("camera", `camera: ${st.camera.what}`, "ok");
+  fillEvents(st.events);
+  const s = st.robot;
+  if (!s) { pill("conn", st.monitor_ok ? "no robot state yet" : "monitor stopped", "warn"); return; }
+  if (st.age > 1) pill("conn", `no robot state for ${Math.round(st.age)} s`, "bad");
+  else pill("conn", "live", "ok");
+  pill("battery", s.volt ? `battery ${s.volt.toFixed(1)} V` : "battery –", s.volt && s.volt < info.volt_warn ? "bad" : "");
+  const tilt = Math.max(Math.abs(s.rpy[0]), Math.abs(s.rpy[1])) * DEG;
+  pill("tilt", `tilt ${tilt.toFixed(1)}°`, tilt > 10 ? "warn" : "");
+  let hot = 0;
+  s.temp.forEach((v, i) => { if (v > s.temp[hot]) hot = i; });
+  pill("hottest", `hottest: ${info.joints[hot]} ${s.temp[hot]}°C`,
+       s.too_hot || s.temp[hot] >= info.temp_stop ? "bad" : s.temp[hot] >= info.temp_warn ? "warn" : "");
+  fillTable(s);
+  if (!hist.length || s.t !== hist[hist.length - 1].t) {
+    if (hist.length && s.t < hist[hist.length - 1].t) hist = [];  // the player was restarted
+    hist.push(s);
+    while (hist.length && hist[0].t < s.t - LIVE_SEC) hist.shift();
+    dirty = true;
+  }
+}
+
+// ---------- polling ----------
+let busy = false;
+async function poll() {
+  if (busy) return;
+  busy = true;
+  try {
+    if (!info) {
+      info = await (await fetch("api/info")).json();
+      pill("kind", { sim: "SIM", robot: "ROBOT (standing)", hanging: "HANGING" }[info.kind] || info.kind);
+      buildTable();
+      hist = await (await fetch("api/history")).json();  // the graphs start full
+      dirty = true;
+    }
+    show(await (await fetch("api/state")).json());
+  } catch (e) {
+    pill("conn", "player not reachable", "bad");
+  } finally {
+    busy = false;
+  }
+}
+function frame() {
+  if (dirty && hist.length) {
+    dirty = false;
+    const t1 = hist[hist.length - 1].t;
+    drawAll("c-", hist, t1 - LIVE_SEC, t1);
+  }
+  requestAnimationFrame(frame);
+}
+window.addEventListener("resize", () => { dirty = true; });
+setInterval(poll, 100);
+poll();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
