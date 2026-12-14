@@ -24,7 +24,7 @@ import cv2
 
 from g1.calibration import calib, Calibrator, CALIB_PATH
 from g1.detector import GestureDetector, measure, SEND_EVERY
-from g1.discovery import PlayerFinder
+from g1.discovery import PlayerAddress
 from g1.gestures import GESTURES, TELEOP_PREFIX, DEFAULT_PORT
 from g1.landmarks import VIS_MIN, R_WRIST, L_WRIST
 from g1.teleop import Teleop, CALIB_PATH as TELEOP_CALIB_PATH
@@ -52,34 +52,6 @@ def parse_args():
     parser.add_argument("--height", type=int, default=1080, help="camera image height")
     parser.add_argument("--fps", type=int, default=60, help="camera frames per second")
     return parser.parse_args()
-
-
-class PlayerAddress:
-    """Where to send: --host if given, else the one player that announced itself.
-    Two or more players on the network: send to none of them (which robot would
-    move?) until --host says which one."""
-
-    def __init__(self, host, port):
-        self.host, self.port = host, port
-        self.finder = None if host else PlayerFinder()
-        self.last = "start"
-
-    def get(self):
-        """(ip, port) or None, and a short text for the screen."""
-        if self.host:
-            address, text = (self.host, self.port), f"player {self.host}"
-        else:
-            found = self.finder.players()
-            if len(found) == 1:
-                address, text = (found[0], self.port), f"player {found[0]}"
-            elif found:
-                address, text = None, f"{len(found)} players found ({', '.join(found)}) - use --host"
-            else:
-                address, text = None, "looking for player.py..."
-        if text != self.last:
-            print(text)
-            self.last = text
-        return address, text
 
 
 def fmt_angles(a):

@@ -72,3 +72,31 @@ class PlayerFinder:
         now = time.monotonic()
         with self.lock:
             return sorted(ip for ip, t in self.seen.values() if now - t < FORGET_SEC)
+
+
+class PlayerAddress:
+    """Where to send: --host if given, else the one player that announced itself.
+    Two or more players on the network: send to none of them (which robot would
+    move?) until --host says which one."""
+
+    def __init__(self, host, port):
+        self.host, self.port = host, port
+        self.finder = None if host else PlayerFinder()
+        self.last = "start"
+
+    def get(self):
+        """(ip, port) or None, and a short text for the screen."""
+        if self.host:
+            address, text = (self.host, self.port), f"player {self.host}"
+        else:
+            found = self.finder.players()
+            if len(found) == 1:
+                address, text = (found[0], self.port), f"player {found[0]}"
+            elif found:
+                address, text = None, f"{len(found)} players found ({', '.join(found)}) - use --host"
+            else:
+                address, text = None, "looking for player.py..."
+        if text != self.last:
+            print(text)
+            self.last = text
+        return address, text
