@@ -1,3 +1,5 @@
-# The camera side (camera.py). The player only needs unitree_sdk2py.
+# The camera side (camera.py, hands.py) and plot_log.py.
+# The player (player.py) needs only unitree_sdk2py; its dashboard needs nothing more.
 mediapipe==1.3.0
 opencv-contrib-python==5.1.0.95
+matplotlib==3.11.2
