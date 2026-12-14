@@ -11,7 +11,7 @@ python -m venv .venv
 python3 player.py                  # finds the sim or the real robot by itself
 python3 player.py --sim            # or say which
 python3 player.py --robot eth0
-python3 player.py --robot eth0 --hanging   # robot hanging: Unitree's controller off
+python3 player.py --robot eth0 --hanging   # robot hanging, teleop only
 python3 plot_log.py                # graphs of the newest log in logs/ (--no-log: no log)
 
 # camera

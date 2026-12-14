@@ -115,16 +115,19 @@ class SimArms:
     arm angles (camera.py teleop). Teleop wins; when it stops, the arms go back
     to rest and gestures work again."""
 
-    def __init__(self, start_pose, speed=TELEOP_SPEED):
+    def __init__(self, start_pose, speed=TELEOP_SPEED, gestures=True):
+        """gestures=False: teleop only (hanging mode)."""
         self.gestures = GesturePlayer(start_pose)
         self.teleop = TeleopFollower(start_pose, CONTROL_DT, speed)
-        self.available = self.gestures.available
+        self.available = self.gestures.available if gestures else []
         self.blocked = False  # teleop not allowed (motors too hot)
 
     def busy(self):
         return self.teleop.engaged or self.gestures.busy()
 
     def play(self, name):
+        if not self.available:
+            return f"teleop only here, ignored '{name}'"
         if self.teleop.engaged:
             return f"teleop is on, ignored '{name}'"
         return self.gestures.play(name)

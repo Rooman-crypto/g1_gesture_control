@@ -3,7 +3,7 @@ controller is switched off and we command every motor on rt/lowcmd, like in
 the sim. Nothing can fall over, so it's the safe way to try teleop and the
 gestures on the real arms.
 
-Gestures are our own sim poses (Unitree's premade actions need its controller).
+Teleop only: the arms copy yours (camera.py teleop), gestures are ignored.
 The legs and waist are held where they hang. Stop: SELECT on the remote or
 Ctrl+C - the robot goes limp (damping), which is harmless while it hangs.
 """
@@ -91,7 +91,7 @@ def run_hanging(args):
     mode_machine = msg.mode_machine
     hold = start_q[:ARM_START]  # legs and waist stay where they hang
 
-    player = SimArms(start_q[ARM_START:], args.speed)
+    player = SimArms(start_q[ARM_START:], args.speed, gestures=False)
     start_inputs(player, args.port)
     print("STOP: press SELECT on the remote, or Ctrl+C here - the robot goes limp.")
 

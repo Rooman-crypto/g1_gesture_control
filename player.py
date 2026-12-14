@@ -6,7 +6,7 @@ player.py - the robot side of g1_gesture_control. Runs on Linux (needs unitree_s
     python3 player.py --robot eth0     the real robot, on this network interface
     python3 player.py --robot eth0 --hanging
                                        the real robot hanging from its gantry:
-                                       Unitree's controller off, we move every motor
+                                       Unitree's controller off, teleop only
 
 Both play the gestures camera.py sends, and copy your arms while it sends arm
 angles (camera.py teleop) - they switch by themselves. You can also type a
@@ -19,7 +19,7 @@ Sim: low-level joint commands on rt/lowcmd (every motor). Never used on the
 real robot, it would take over from its balance controller. Robot: premade
 actions (G1ArmActionClient) and teleop on rt/arm_sdk (arms only, the robot
 keeps balancing). Hanging: like the sim, on the real robot hanging (its feet
-off the ground); SELECT on the remote or Ctrl+C makes it go limp.
+off the ground), teleop only; SELECT on the remote or Ctrl+C makes it go limp.
 """
 
 import argparse

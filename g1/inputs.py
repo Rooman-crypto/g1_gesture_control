@@ -35,7 +35,8 @@ class CameraTrigger:
             if label not in NAME_BY_ID.values() or label == "release arm":
                 return  # neutral: ends the previous gesture, plays nothing
             if label not in self.player.available:
-                print(f"[camera] saw '{label}' (not enabled)")
+                if self.player.available:  # teleop-only players stay quiet
+                    print(f"[camera] saw '{label}' (not enabled)")
                 return
             print(f"[camera] saw '{label}'")
             self.pending = (label, time.time())
@@ -94,4 +95,7 @@ def terminal_input(player):
 def start_inputs(player, port):
     threading.Thread(target=udp_listener, args=(player, port), daemon=True).start()
     threading.Thread(target=announce, daemon=True).start()  # so the camera finds us
-    threading.Thread(target=terminal_input, args=(player,), daemon=True).start()
+    if player.available:
+        threading.Thread(target=terminal_input, args=(player,), daemon=True).start()
+    else:
+        print("Teleop only: start camera.py teleop")
