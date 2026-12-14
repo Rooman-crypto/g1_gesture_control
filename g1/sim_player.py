@@ -51,6 +51,8 @@ class GesturePlayer:
         self.from_pose = list(start_pose)
         self.key_start = None
         self.name = "startup"
+        self.clock = 0.0       # gesture time: like real time, but a stall
+        self.last_now = None   # (a late tick) can't make the arms jump
 
     def busy(self):
         with self.lock:
@@ -69,6 +71,14 @@ class GesturePlayer:
             self.name = name
             return f"playing '{name}'"
 
+    def go_to(self, pose, seconds, name):
+        """Move to a pose now, whatever was playing."""
+        with self.lock:
+            self.keys = [(seconds, list(pose))]
+            self.from_pose = list(self.pose)
+            self.key_start = None
+            self.name = name
+
     def take_over(self, pose):
         """Teleop has the arms: stop any gesture and follow where they are."""
         with self.lock:
@@ -80,6 +90,10 @@ class GesturePlayer:
     def step(self, now):
         """Return the arm target for time `now` (seconds)."""
         with self.lock:
+            if self.last_now is not None:
+                self.clock += min(now - self.last_now, 2 * CONTROL_DT)
+            self.last_now = now
+            now = self.clock
             if not self.keys:
                 return self.pose
             if self.key_start is None:
@@ -105,6 +119,7 @@ class SimArms:
         self.gestures = GesturePlayer(start_pose)
         self.teleop = TeleopFollower(start_pose, CONTROL_DT, speed)
         self.available = self.gestures.available
+        self.blocked = False  # teleop not allowed (motors too hot)
 
     def busy(self):
         return self.teleop.engaged or self.gestures.busy()
@@ -119,12 +134,19 @@ class SimArms:
 
     def mode_text(self):
         """What the arms do now, for the log."""
-        if self.teleop.engaged:
+        if self.teleop.engaged and not self.blocked:
             return "teleop"
         return f"gesture:{self.gestures.name}" if self.gestures.busy() else "idle"
 
-    def step(self, now):
-        if self.teleop.engaged:
+    def step(self, now, teleop_ok=True):
+        """teleop_ok=False (motors too hot): the arms go to rest instead of following you."""
+        if teleop_ok:
+            self.blocked = False
+        elif not self.blocked:
+            self.blocked = True
+            if self.teleop.engaged:
+                self.gestures.go_to(REST_POSE, 3.0, "rest (too hot)")
+        if self.teleop.engaged and not self.blocked:
             pose = self.teleop.step(now)
             self.gestures.take_over(pose)
         else:

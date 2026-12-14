@@ -4,6 +4,9 @@ player.py - the robot side of g1_gesture_control. Runs on Linux (needs unitree_s
     python3 player.py                  finds the sim or the real robot by itself
     python3 player.py --sim            the sim (unitree_mujoco, domain 1, lo)
     python3 player.py --robot eth0     the real robot, on this network interface
+    python3 player.py --robot eth0 --hanging
+                                       the real robot hanging from its gantry:
+                                       Unitree's controller off, we move every motor
 
 Both play the gestures camera.py sends, and copy your arms while it sends arm
 angles (camera.py teleop) - they switch by themselves. You can also type a
@@ -15,7 +18,8 @@ status line every few seconds and a summary at the end.
 Sim: low-level joint commands on rt/lowcmd (every motor). Never used on the
 real robot, it would take over from its balance controller. Robot: premade
 actions (G1ArmActionClient) and teleop on rt/arm_sdk (arms only, the robot
-keeps balancing).
+keeps balancing). Hanging: like the sim, on the real robot hanging (its feet
+off the ground); SELECT on the remote or Ctrl+C makes it go limp.
 """
 
 import argparse
@@ -30,6 +34,9 @@ def main():
     parser.add_argument("--sim", action="store_true", help="use the sim, don't look")
     parser.add_argument("--robot", metavar="IFACE",
                         help="use the REAL robot through this network interface (e.g. eth0)")
+    parser.add_argument("--hanging", action="store_true",
+                        help="real robot hanging from its gantry: switch off Unitree's "
+                             "controller and move every motor ourselves")
     parser.add_argument("--speed", type=float, default=TELEOP_SPEED,
                         help=f"teleop: fastest arm joint speed in rad/s (default {TELEOP_SPEED})")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
@@ -41,6 +48,8 @@ def main():
 
     if args.sim and args.robot:
         parser.error("--sim or --robot, not both")
+    if args.sim and args.hanging:
+        parser.error("--hanging is for the real robot")
     if args.domain == 0 and not args.robot:
         parser.error("domain 0 is the real robot - use --robot IFACE instead")
     try:
@@ -53,9 +62,15 @@ def main():
             if kind == "robot":
                 args.robot = found
                 print(f"Found the REAL ROBOT's network on {found}.")
+            elif args.hanging:
+                print("Found the sim, but --hanging is for the real robot.")
+                return
             else:
                 print("Found the sim.")
-        if args.robot:
+        if args.hanging:
+            from g1.hanging_player import run_hanging
+            run_hanging(args)
+        elif args.robot:
             from g1.robot_player import run_robot  # the SDK is only imported when needed
             run_robot(args)
         else:

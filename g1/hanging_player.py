@@ -1,0 +1,124 @@
+"""HANGING mode: the real robot hangs from its gantry or harness, Unitree's own
+controller is switched off and we command every motor on rt/lowcmd, like in
+the sim. Nothing can fall over, so it's the safe way to try teleop and the
+gestures on the real arms.
+
+Gestures are our own sim poses (Unitree's premade actions need its controller).
+The legs and waist are held where they hang. Stop: SELECT on the remote or
+Ctrl+C - the robot goes limp (damping), which is harmless while it hangs.
+"""
+
+import struct
+import time
+
+from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
+from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
+from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
+from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
+from unitree_sdk2py.utils.crc import CRC
+
+from .inputs import start_inputs
+from .monitor import Monitor
+from .sim_player import (SimArms, send, KP, KD, NUM_MOTORS, ARM_START, CONTROL_DT,
+                         MONITOR_EVERY)
+
+SELECT_BIT = 3       # the remote's SELECT button in wireless_remote (as in unitree_rl_gym)
+RAMP_SEC = 2.0       # stiffness grows from 0 to full in this time: no jerk at the start
+DAMP_KD = 8.0        # damping when stopping (Unitree's create_damping_cmd)
+DAMP_SEC = 1.0       # keep sending the damping command this long
+
+
+def select_pressed(msg):
+    """True while SELECT is held on the remote. wireless_remote bytes 2-3 are the buttons."""
+    keys = struct.unpack("<H", bytes(msg.wireless_remote[2:4]))[0]
+    return bool(keys & (1 << SELECT_BIT))
+
+
+def release_controller():
+    """Switch off Unitree's controller (like Unitree's g1_low_level_example).
+    True when it's off."""
+    msc = MotionSwitcherClient()
+    msc.SetTimeout(5.0)
+    msc.Init()
+    for _ in range(10):
+        status, result = msc.CheckMode()
+        if status != 0 or result is None:
+            print(f"No answer from the robot's motion switcher (status {status}) - trying again")
+        elif not result.get("name"):
+            return True
+        else:
+            print(f"Switching off Unitree's controller ('{result['name']}')...")
+            msc.ReleaseMode()
+        time.sleep(1.0)
+    return False
+
+
+def run_hanging(args):
+    print("HANGING MODE on the REAL ROBOT: Unitree's balance controller gets switched OFF.")
+    print("The robot must hang from its gantry or harness with its feet OFF the ground.")
+    print("Standing on the floor, it would collapse.")
+    if input('Type "hanging" when it hangs: ').strip().lower() != "hanging":
+        print("Cancelled - nothing was sent to the robot.")
+        return
+
+    ChannelFactoryInitialize(0, args.robot)
+    if not release_controller():
+        print("Could not switch off Unitree's controller - nothing was sent to the robot.")
+        return
+    print("Unitree's controller is off.")
+
+    state = {}
+    monitor = Monitor("hanging", log=not args.no_log)
+
+    def on_state(msg):
+        state["msg"] = msg
+        monitor.on_state(msg)
+
+    sub = ChannelSubscriber("rt/lowstate", LowState_)
+    sub.Init(on_state, 10)
+    pub = ChannelPublisher("rt/lowcmd", LowCmd_)
+    pub.Init()
+
+    t0 = time.time()
+    while "msg" not in state and time.time() - t0 < 5.0:
+        time.sleep(0.05)
+    if "msg" not in state:
+        print("No rt/lowstate from the robot - nothing was sent. Check the cable and --robot IFACE.")
+        monitor.close()
+        return
+    msg = state["msg"]
+    start_q = [msg.motor_state[i].q for i in range(NUM_MOTORS)]
+    mode_machine = msg.mode_machine
+    hold = start_q[:ARM_START]  # legs and waist stay where they hang
+
+    player = SimArms(start_q[ARM_START:], args.speed)
+    start_inputs(player, args.port)
+    print("STOP: press SELECT on the remote, or Ctrl+C here - the robot goes limp.")
+
+    cmd = unitree_hg_msg_dds__LowCmd_()
+    crc = CRC()
+    start = next_tick = time.perf_counter()
+    ticks = 0
+    try:
+        while True:
+            now = time.perf_counter()
+            if select_pressed(state["msg"]):
+                print("SELECT pressed on the remote")
+                break
+            ramp = min(1.0, (now - start) / RAMP_SEC)
+            arms = player.step(now, teleop_ok=not monitor.too_hot)
+            send(pub, cmd, crc, mode_machine, hold + list(arms), [k * ramp for k in KP], KD)
+            ticks += 1
+            if ticks % MONITOR_EVERY == 0:
+                monitor.tick(player.mode_text(), player.teleop.current_targets(), arms)
+            next_tick += CONTROL_DT
+            time.sleep(max(0.0, next_tick - time.perf_counter()))
+    finally:
+        print("Going limp (damping)...")
+        end = time.perf_counter() + DAMP_SEC
+        while time.perf_counter() < end:
+            send(pub, cmd, crc, mode_machine, [0.0] * NUM_MOTORS,
+                 [0.0] * NUM_MOTORS, [DAMP_KD] * NUM_MOTORS)
+            time.sleep(CONTROL_DT)
+        print("The robot is limp. To use Unitree's controller again, restart the robot.")
+        monitor.close()
