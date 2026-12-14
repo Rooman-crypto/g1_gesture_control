@@ -6,7 +6,8 @@ Webcam -> MediaPipe Hands (one or both hands) -> a G1 gesture, sent to player.py
     python hands.py --host IP    if it doesn't
     python hands.py --dry-run    only show what it sees, send nothing
 
-One hand: open palm, wave, point up, pinch, shaka, fist, horns.
+One hand: thumbs up, peace sign, open palm, wave, point up, pinch, shaka, fist, horns.
+Hold a thumbs-up briefly to make the robot wave.
 Both hands at once make combos (two open palms = hug, two waves = clap, ...).
 The full table is in g1/hands.py.
 
