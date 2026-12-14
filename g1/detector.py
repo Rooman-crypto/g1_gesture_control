@@ -10,7 +10,7 @@ from collections import deque
 
 from .calibration import calib
 from .landmarks import (VIS_MIN, NOSE, L_SHOULDER, R_SHOULDER, L_ELBOW, R_ELBOW,
-                        L_WRIST, R_WRIST)
+                        L_WRIST, R_WRIST, L_INDEX, R_INDEX, L_THUMB, R_THUMB)
 
 # ---------------------------------------------------------------------------
 # Tuning knobs. All distances are measured in "shoulder widths" (S), so they
