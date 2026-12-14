@@ -105,7 +105,7 @@
   <section class="side">
     <div class="card">
       <h2>Controls</h2>
-      <button id="limp" class="btn danger" hidden>GO LIMP</button>
+      <button id="damp" class="btn danger" hidden>DAMPING MODE (stop)</button>
       <div class="ctlrow" style="margin-top: 10px">
         <button id="pause" class="btn">Pause teleop</button>
         <label>speed <input id="speed" type="range" step="0.1"> <span id="speedv"></span> rad/s</label>
@@ -382,8 +382,10 @@ function buildControls() {
   sp.oninput = () => { speedHeld = Date.now(); $("speedv").textContent = (+sp.value).toFixed(1); };
   sp.onchange = () => { speedHeld = Date.now(); control({ do: "speed", value: +sp.value }); };
   $("pause").onclick = () => control({ do: "pause", on: !paused });
-  $("limp").hidden = !info.can_limp;
-  $("limp").onclick = () => { if (confirm("Make the robot go limp? This ends the player.")) control({ do: "limp" }); };
+  $("damp").hidden = !info.can_damp;
+  $("damp").onclick = () => {
+    if (confirm("Switch the robot to damping mode (all joints soft)? This ends the player.")) control({ do: "damp" });
+  };
 }
 function showControls(st) {
   paused = st.paused;

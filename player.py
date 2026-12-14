@@ -20,7 +20,8 @@ Sim: low-level joint commands on rt/lowcmd (every motor). Never used on the
 real robot, it would take over from its balance controller. Robot: premade
 actions (G1ArmActionClient) and teleop on rt/arm_sdk (arms only, the robot
 keeps balancing). Hanging: like the sim, on the real robot hanging (its feet
-off the ground), teleop only; SELECT on the remote or Ctrl+C makes it go limp.
+off the ground), teleop only; SELECT on the remote or Ctrl+C switches it to damping
+mode (all joints soft).
 """
 
 import argparse

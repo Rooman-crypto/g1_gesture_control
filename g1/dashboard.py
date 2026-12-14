@@ -1,7 +1,7 @@
 """The dashboard: a web page served by player.py, to watch the robot from any
 browser on the network (http://<player's IP>:8080) and control it a little:
 play a gesture, pause teleop, change the teleop speed, and in hanging mode
-make the robot go limp. No mode switching. Python's standard library only.
+switch the robot to damping mode. No mode switching. Python's standard library only.
 If anything goes wrong here, the player keeps running without it."""
 
 import json
@@ -21,15 +21,15 @@ PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html"
 
 
 class Dashboard:
-    def __init__(self, kind, monitor, arms, port=DEFAULT_PORT, limp=None):
+    def __init__(self, kind, monitor, arms, port=DEFAULT_PORT, damp=None):
         """kind: 'sim', 'robot' or 'hanging'. arms: the player's arms object
-        (mode_text(), available, play(), paused, follower). limp: call it to
-        make the robot go limp (hanging mode), or None."""
+        (mode_text(), available, play(), paused, follower). damp: call it to
+        switch the robot to damping mode (hanging mode), or None."""
         self.kind = kind
         self.monitor = monitor
         self.arms = arms
         self.port = port
-        self.limp = limp
+        self.damp = damp
 
     def start(self):
         if not self.port:
@@ -78,7 +78,7 @@ class Dashboard:
             self.send_json(req, {
                 "kind": self.kind, "joints": JOINT_NAMES,
                 "temp_warn": TEMP_WARN, "temp_stop": TEMP_STOP, "volt_warn": VOLT_WARN,
-                "gestures": self.arms.available, "can_limp": self.limp is not None,
+                "gestures": self.arms.available, "can_damp": self.damp is not None,
                 "speed_range": SPEED_RANGE,
             })
         elif path == "/api/state":
@@ -109,7 +109,7 @@ class Dashboard:
         }
 
     def control(self, c):
-        """One click on the page: {"do": "play"|"pause"|"speed"|"limp", ...}."""
+        """One click on the page: {"do": "play"|"pause"|"speed"|"damp", ...}."""
         do = c.get("do")
         if do == "play":
             name = str(c.get("name", ""))
@@ -123,9 +123,9 @@ class Dashboard:
             lo, hi = SPEED_RANGE
             self.arms.follower.speed = max(lo, min(hi, float(c.get("value"))))
             message = f"teleop speed {self.arms.follower.speed:.1f} rad/s"
-        elif do == "limp" and self.limp is not None:
-            self.limp()
-            message = "going limp"
+        elif do == "damp" and self.damp is not None:
+            self.damp()
+            message = "damping mode"
         else:
             return {"ok": False, "message": f"unknown control {do!r}"}
         print(f"[dashboard] {message}")

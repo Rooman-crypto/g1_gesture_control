@@ -5,8 +5,8 @@ gestures on the real arms.
 
 Teleop only: the arms copy yours (camera.py teleop), gestures are ignored.
 The legs and waist are held where they hang. Stop: SELECT on the remote or
-Ctrl+C or "go limp" on the dashboard - the robot goes limp (damping), which
-is harmless while it hangs.
+Ctrl+C or "damping mode" on the dashboard - the robot switches to damping
+mode (all joints soft), which is harmless while it hangs.
 """
 
 import struct
@@ -96,10 +96,10 @@ def run_hanging(args):
 
     player = SimArms(start_q[ARM_START:], args.speed, gestures=False)
     start_inputs(player, args.port)
-    limp = threading.Event()  # set by the dashboard's "go limp" button
-    Dashboard("hanging", monitor, player, args.dashboard, limp=limp.set).start()
-    print("STOP: SELECT on the remote, Ctrl+C here or 'go limp' on the dashboard "
-          "- the robot goes limp.")
+    damp = threading.Event()  # set by the dashboard's "damping mode" button
+    Dashboard("hanging", monitor, player, args.dashboard, damp=damp.set).start()
+    print("STOP: SELECT on the remote, Ctrl+C here or 'damping mode' on the dashboard "
+          "- the robot switches to damping mode.")
 
     cmd = unitree_hg_msg_dds__LowCmd_()
     crc = CRC()
@@ -111,8 +111,8 @@ def run_hanging(args):
             if select_pressed(state["msg"]):
                 print("SELECT pressed on the remote")
                 break
-            if limp.is_set():
-                print("Go limp pressed on the dashboard")
+            if damp.is_set():
+                print("Damping mode pressed on the dashboard")
                 break
             ramp = min(1.0, (now - start) / RAMP_SEC)
             arms = player.step(now, block_reason(monitor, player))
@@ -123,11 +123,11 @@ def run_hanging(args):
             next_tick += CONTROL_DT
             time.sleep(max(0.0, next_tick - time.perf_counter()))
     finally:
-        print("Going limp (damping)...")
+        print("Damping mode: all joints soft...")
         end = time.perf_counter() + DAMP_SEC
         while time.perf_counter() < end:
             send(pub, cmd, crc, mode_machine, [0.0] * NUM_MOTORS,
                  [0.0] * NUM_MOTORS, [DAMP_KD] * NUM_MOTORS)
             time.sleep(CONTROL_DT)
-        print("The robot is limp. To use Unitree's controller again, restart the robot.")
+        print("The robot is in damping mode. To use Unitree's controller again, restart the robot.")
         monitor.close()
