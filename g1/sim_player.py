@@ -12,12 +12,14 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
 from .inputs import start_inputs
+from .monitor import Monitor
 from .sim_poses import SIM_GESTURES, REST_POSE
 from .teleop_follower import TeleopFollower, TELEOP_SPEED
 
 NUM_MOTORS = 29
 ARM_START = 15          # motor index of left_shoulder_pitch; 15..28 are the arms
 CONTROL_DT = 0.002      # 500 Hz, like Unitree's examples
+MONITOR_EVERY = 10      # monitor (log, temperatures) every 10th tick = 50 Hz
 START_SECONDS = 2.0     # time to move the arms to rest at startup
 
 # Stiffness (kp) and damping (kd) per motor, from Unitree's g1_low_level_example.
@@ -115,6 +117,12 @@ class SimArms:
     def on_teleop(self, text):
         self.teleop.on_message(text)
 
+    def mode_text(self):
+        """What the arms do now, for the log."""
+        if self.teleop.engaged:
+            return "teleop"
+        return f"gesture:{self.gestures.name}" if self.gestures.busy() else "idle"
+
     def step(self, now):
         if self.teleop.engaged:
             pose = self.teleop.step(now)
@@ -130,9 +138,11 @@ def run_sim(args):
 
     # Read the robot state once, to know where the joints are right now.
     state = {}
+    monitor = Monitor("sim", log=not args.no_log)
 
     def on_state(msg):
         state["msg"] = msg
+        monitor.on_state(msg)
 
     sub = ChannelSubscriber("rt/lowstate", LowState_)
     sub.Init(on_state, 10)
@@ -161,22 +171,31 @@ def run_sim(args):
     legs_and_waist = start_q[:ARM_START]  # hold legs and waist where they are
 
     next_tick = time.perf_counter()
-    while True:
-        arms = player.step(time.perf_counter())
-        targets = legs_and_waist + list(arms)
+    ticks = 0
+    try:
+        while True:
+            arms = player.step(time.perf_counter())
+            send(pub, cmd, crc, mode_machine, legs_and_waist + list(arms))
+            ticks += 1
+            if ticks % MONITOR_EVERY == 0:
+                monitor.tick(player.mode_text(), player.teleop.current_targets(), arms)
+            next_tick += CONTROL_DT
+            time.sleep(max(0.0, next_tick - time.perf_counter()))
+    finally:
+        monitor.close()
 
-        cmd.mode_pr = 0  # PR mode: pitch/roll ankle control, as in the examples
-        cmd.mode_machine = mode_machine
-        for i in range(NUM_MOTORS):
-            m = cmd.motor_cmd[i]
-            m.mode = 1  # 1 = motor enabled
-            m.q = targets[i]
-            m.dq = 0.0
-            m.tau = 0.0
-            m.kp = KP[i]
-            m.kd = KD[i]
-        cmd.crc = crc.Crc(cmd)
-        pub.Write(cmd)
 
-        next_tick += CONTROL_DT
-        time.sleep(max(0.0, next_tick - time.perf_counter()))
+def send(pub, cmd, crc, mode_machine, targets, kp=KP, kd=KD):
+    """One rt/lowcmd message: every motor to its target with stiffness kp, damping kd."""
+    cmd.mode_pr = 0  # PR mode: pitch/roll ankle control, as in the examples
+    cmd.mode_machine = mode_machine
+    for i in range(NUM_MOTORS):
+        m = cmd.motor_cmd[i]
+        m.mode = 1  # 1 = motor enabled
+        m.q = targets[i]
+        m.dq = 0.0
+        m.tau = 0.0
+        m.kp = kp[i]
+        m.kd = kd[i]
+    cmd.crc = crc.Crc(cmd)
+    pub.Write(cmd)

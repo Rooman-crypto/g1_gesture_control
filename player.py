@@ -9,6 +9,9 @@ Both play the gestures camera.py sends, and copy your arms while it sends arm
 angles (camera.py teleop) - they switch by themselves. You can also type a
 gesture name or id in this terminal ('list' shows them).
 
+Every run is logged to logs/ (joints, torques, temperatures, tilt), with a
+status line every few seconds and a summary at the end.
+
 Sim: low-level joint commands on rt/lowcmd (every motor). Never used on the
 real robot, it would take over from its balance controller. Robot: premade
 actions (G1ArmActionClient) and teleop on rt/arm_sdk (arms only, the robot
@@ -32,6 +35,8 @@ def main():
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
     parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port to listen on")
+    parser.add_argument("--no-log", action="store_true",
+                        help="don't write a log to logs/ (every run is logged by default)")
     args = parser.parse_args()
 
     if args.sim and args.robot:

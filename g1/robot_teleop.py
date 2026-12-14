@@ -42,6 +42,7 @@ class RobotTeleop:
         self.weight = 0.0
         self.waist = [0.0, 0.0, 0.0]
         self.warned = False
+        self.last_arms = None  # the last arm angles sent
 
     def on_state(self, msg):
         self.state = msg
@@ -50,10 +51,14 @@ class RobotTeleop:
         """True while we have (part of) the arms, or angles are waiting to take them."""
         return self.mode != "off" or self.follower.engaged
 
-    def step(self, now, allowed):
-        """Call every ARM_SDK_DT. allowed = no premade action is playing."""
+    def step(self, now, allowed, hot=False):
+        """Call every ARM_SDK_DT. allowed = no premade action is playing.
+        hot = an arm motor is too hot: give the arms back, don't take them."""
+        if hot and self.mode in ("in", "on"):
+            self.mode = "out"
+            print("teleop: arm motors too hot - giving the arms back to the robot")
         if self.mode == "off":
-            if not (self.follower.engaged and allowed):
+            if not (self.follower.engaged and allowed and not hot):
                 return
             if self.state is None:
                 if not self.warned:
@@ -68,7 +73,7 @@ class RobotTeleop:
             print("teleop: taking the arms (rt/arm_sdk)")
 
         arms = self.follower.step(now)
-        if self.mode == "out" and self.follower.engaged:
+        if self.mode == "out" and self.follower.engaged and not hot:
             self.mode = "in"  # you came back while we were letting go
         if self.mode == "in":
             self.weight = min(1.0, self.weight + ARM_SDK_DT / FADE_IN_SEC)
@@ -85,6 +90,7 @@ class RobotTeleop:
         self.publish(arms)
 
     def publish(self, arms):
+        self.last_arms = list(arms)  # for the log
         cmd = self.cmd
         cmd.motor_cmd[WEIGHT_INDEX].q = self.weight
         for i, q in list(zip(WAIST, self.waist)) + list(enumerate(arms, ARM_START)):

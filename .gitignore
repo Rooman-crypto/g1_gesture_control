@@ -6,6 +6,9 @@ __pycache__/
 models/
 *.part
 
+# Robot logs written by player.py
+logs/
+
 # Calibration: one person, one camera position
 calibration.json
 teleop_calibration.json

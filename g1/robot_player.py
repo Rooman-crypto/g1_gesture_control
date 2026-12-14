@@ -11,6 +11,7 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 
 from .gestures import NAME_BY_ID
 from .inputs import start_inputs
+from .monitor import Monitor
 from .robot_teleop import RobotTeleop, ARM_SDK_DT
 
 # Actions that stay in their pose: the example holds them 2 s, then releases the arm.
@@ -81,9 +82,16 @@ class RobotArms:
     def on_teleop(self, text):
         self.teleop.follower.on_message(text)
 
-    def step(self, now):
+    def step(self, now, hot=False):
         with self.lock:
-            self.teleop.step(now, allowed=not self.actions.busy())
+            self.teleop.step(now, allowed=not self.actions.busy(), hot=hot)
+
+    def mode_text(self):
+        """What the arms do now, for the log."""
+        name = self.actions.name
+        if name is not None:
+            return f"action:{name}"
+        return "idle" if self.teleop.mode == "off" else f"teleop:{self.teleop.mode}"
 
 
 def run_robot(args):
@@ -100,16 +108,26 @@ def run_robot(args):
     pub = ChannelPublisher("rt/arm_sdk", LowCmd_)
     pub.Init()
     teleop = RobotTeleop(pub, args.speed)
+    monitor = Monitor("robot", log=not args.no_log)
+
+    def on_state(msg):
+        teleop.on_state(msg)
+        monitor.on_state(msg)
+
     sub = ChannelSubscriber("rt/lowstate", LowState_)
-    sub.Init(teleop.on_state, 10)
+    sub.Init(on_state, 10)
 
     arms = RobotArms(ActionPlayer(client, list(NAME_BY_ID.values())), teleop)
     start_inputs(arms, args.port)
     try:
         next_tick = time.perf_counter()
         while True:
-            arms.step(time.perf_counter())
+            arms.step(time.perf_counter(), hot=monitor.too_hot)
+            on = teleop.mode != "off"
+            monitor.tick(arms.mode_text(), teleop.follower.current_targets(),
+                         teleop.last_arms if on else None, teleop.weight)
             next_tick += ARM_SDK_DT
             time.sleep(max(0.0, next_tick - time.perf_counter()))
     finally:
         teleop.release()  # Ctrl+C: hand the arms back to the robot gently
+        monitor.close()

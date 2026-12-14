@@ -53,6 +53,12 @@ class TeleopFollower:
                 self.engaged = True
                 print("teleop: the camera sends arm angles - copying your arms")
 
+    def current_targets(self):
+        """The angles we follow right now (for the log): {"L": [4] or None, "R": ...}."""
+        with self.lock:
+            fresh = time.monotonic() - self.last_msg < LOST_SEC
+            return {s: (list(t) if fresh and t else None) for s, t in self.targets.items()}
+
     def take_over(self, pose, rest=None):
         """Start from this arm pose (someone else had the arms until now).
         rest: also make this the pose untracked arms go back to."""
