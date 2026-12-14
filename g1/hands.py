@@ -4,6 +4,8 @@ Hand signs:
   open_palm    all 5 fingers open         -> high five / shake hand / hug
   wave_hand    open palm swaying          -> high wave / face wave / clap
   point_up     index finger up            -> right hand up / hands up
+  thumbs_up    thumb up, other fingers in -> high wave
+  peace_sign   index + middle fingers up  -> left kiss / right kiss / two-hand kiss
   pinch_heart  thumb + index pinch        -> right heart / heart
   shaka_kiss   thumb + pinky out          -> right kiss / left kiss / two-hand kiss
   fist_stop    closed fist                -> reject / release arm
@@ -38,6 +40,8 @@ SIDE_MOTION_TO_G1_GESTURE = {
         "open_palm": "high five",
         "wave_hand": "high wave",
         "point_up": "right hand up",
+        "thumbs_up": "high wave",
+        "peace_sign": "right kiss",
         "pinch_heart": "right heart",
         "shaka_kiss": "right kiss",
         "fist_stop": "reject",
@@ -47,6 +51,8 @@ SIDE_MOTION_TO_G1_GESTURE = {
         "open_palm": "shake hand",
         "wave_hand": "face wave",
         "point_up": "hands up",
+        "thumbs_up": "high wave",
+        "peace_sign": "left kiss",
         "pinch_heart": "heart",
         "shaka_kiss": "left kiss",
         "fist_stop": "release arm",
@@ -60,6 +66,8 @@ TWO_HAND_COMBOS = {
     ("open_palm", "open_palm"): "hug",
     ("wave_hand", "wave_hand"): "clap",
     ("point_up", "point_up"): "hands up",
+    ("thumbs_up", "thumbs_up"): "high wave",
+    ("peace_sign", "peace_sign"): "two-hand kiss",
     ("pinch_heart", "pinch_heart"): "heart",
     ("shaka_kiss", "shaka_kiss"): "two-hand kiss",
     ("fist_stop", "fist_stop"): "release arm",
@@ -102,6 +110,8 @@ def classify_single_frame_pose(lm):
       - pinch_heart : thumb tip & index tip touching
       - open_palm   : all fingers extended
       - point_up    : only index extended
+      - thumbs_up   : thumb points up, other fingers curled
+      - peace_sign  : index and middle extended, other fingers curled
       - shaka_kiss  : thumb + pinky extended
       - horns_sign  : index + pinky extended
       - fist_stop   : all fingers curled
@@ -140,6 +150,10 @@ def classify_single_frame_pose(lm):
     if index_ext and pinky_ext and middle_curled and ring_curled:
         return "horns_sign"
 
+    # Peace sign (index + middle fingers extended).
+    if index_ext and middle_ext and ring_curled and pinky_curled:
+        return "peace_sign"
+
     # Point up (index extended, others curled)
     if index_ext and middle_curled and ring_curled and pinky_curled and not thumb_ext:
         return "point_up"
@@ -147,6 +161,11 @@ def classify_single_frame_pose(lm):
     # Shaka / kiss sign (thumb + pinky extended)
     if thumb_ext and pinky_ext and index_curled and middle_curled and ring_curled:
         return "shaka_kiss"
+
+    # Thumb clearly above its base, with all four fingers curled.
+    if (thumb_ext and index_curled and middle_curled and ring_curled and pinky_curled
+            and lm[2].y - lm[4].y > scale * 0.1):
+        return "thumbs_up"
 
     # Closed fist (stop / reset)
     if index_curled and middle_curled and ring_curled and pinky_curled:

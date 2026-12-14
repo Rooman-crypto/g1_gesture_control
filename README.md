@@ -26,21 +26,25 @@ python hands.py                    # hand signs instead (list in g1/hands.py)
 
 Keys in the camera window: `c` calibrate, `x` delete the teleop calibration, `f` fullscreen, `q` quit.
 
+In `camera.py` gesture mode, clap by holding both thumbs up; use a peace sign
+with the left, right, or both hands for the corresponding kiss gesture.
+The separate hand-sign mode maps a thumbs-up to a wave and peace signs to kisses.
+
 | Id  | Gesture       | Show the camera                                    |
 | --: | ------------- | -------------------------------------------------- |
 |   0 | release arm   | both arms down                                     |
-|   1 | shake hand    | one arm forward at chest height, still             |
+|   1 | shake hand    | right arm forward at chest height, still           |
 |   2 | high five     | one hand beside your face, still                   |
 |   3 | hug           | both arms open wide at chest height                |
-|   4 | high wave     | one hand above your head, waving                   |
-|   5 | clap          | clap a few times in front of your chest            |
+|   4 | high wave     | wave your right hand above your head               |
+|   5 | clap          | thumbs-up sign with both hands                     |
 |   6 | face wave     | one hand at face height, waving                    |
-|   7 | left kiss     | left hand to your mouth                            |
+|   7 | left kiss     | peace sign with your left hand                     |
 |   8 | heart         | both arms over your head, hands touching           |
-|   9 | right heart   | both hands together in front of your chest         |
+|   9 | right heart   | right hand on your chest                           |
 |  10 | hands up      | both hands above your head, apart                  |
 |  11 | x-ray         | forearms crossed in front of your chest            |
 |  12 | right hand up | right hand above your head, still                  |
 |  13 | reject        | one hand in front of your chest, wagging           |
-|  14 | right kiss    | right hand to your mouth                           |
-|  15 | two-hand kiss | both hands to your mouth                           |
+|  14 | right kiss    | peace sign with your right hand                    |
+|  15 | two-hand kiss | peace signs with both hands                        |
