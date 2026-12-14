@@ -1,6 +1,8 @@
 """The dashboard: a web page served by player.py, to watch the robot from any
-browser on the network (http://<player's IP>:8080). Python's standard library
-only. If anything goes wrong here, the player keeps running without it."""
+browser on the network (http://<player's IP>:8080) and control it a little:
+play a gesture, pause teleop, change the teleop speed, and in hanging mode
+make the robot go limp. No mode switching. Python's standard library only.
+If anything goes wrong here, the player keeps running without it."""
 
 import json
 import os
@@ -14,17 +16,20 @@ from .monitor import JOINT_NAMES, LOGS_DIR, TEMP_WARN, TEMP_STOP, VOLT_WARN
 from .netinfo import interfaces
 
 DEFAULT_PORT = 8080
+SPEED_RANGE = (0.2, 2.0)  # rad/s: what the speed slider may set
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
 
 
 class Dashboard:
-    def __init__(self, kind, monitor, arms, port=DEFAULT_PORT):
+    def __init__(self, kind, monitor, arms, port=DEFAULT_PORT, limp=None):
         """kind: 'sim', 'robot' or 'hanging'. arms: the player's arms object
-        (mode_text(), available)."""
+        (mode_text(), available, play(), paused, follower). limp: call it to
+        make the robot go limp (hanging mode), or None."""
         self.kind = kind
         self.monitor = monitor
         self.arms = arms
         self.port = port
+        self.limp = limp
 
     def start(self):
         if not self.port:
@@ -40,6 +45,16 @@ class Dashboard:
                     dash.get(self)
                 except Exception as e:  # pylint: disable=broad-except
                     self.send_error(500, f"{type(e).__name__}: {e}")
+
+            def do_POST(self):
+                try:
+                    if self.path != "/api/control":
+                        self.send_error(404)
+                        return
+                    body = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 10000))
+                    dash.send_json(self, dash.control(json.loads(body or b"{}")))
+                except Exception as e:  # pylint: disable=broad-except
+                    self.send_error(400, f"{type(e).__name__}: {e}")
 
         try:
             server = ThreadingHTTPServer(("0.0.0.0", self.port), Handler)
@@ -63,6 +78,8 @@ class Dashboard:
             self.send_json(req, {
                 "kind": self.kind, "joints": JOINT_NAMES,
                 "temp_warn": TEMP_WARN, "temp_stop": TEMP_STOP, "volt_warn": VOLT_WARN,
+                "gestures": self.arms.available, "can_limp": self.limp is not None,
+                "speed_range": SPEED_RANGE,
             })
         elif path == "/api/state":
             self.send_json(req, self.state())
@@ -87,7 +104,32 @@ class Dashboard:
             "age": None if snap is None else round(now - snap["time"], 2),
             "monitor_ok": not self.monitor.broken,
             "events": list(self.monitor.events),
+            "paused": self.arms.paused,
+            "speed": round(self.arms.follower.speed, 2),
         }
+
+    def control(self, c):
+        """One click on the page: {"do": "play"|"pause"|"speed"|"limp", ...}."""
+        do = c.get("do")
+        if do == "play":
+            name = str(c.get("name", ""))
+            if name not in self.arms.available:
+                return {"ok": False, "message": f"'{name}' isn't available here"}
+            message = self.arms.play(name)
+        elif do == "pause":
+            self.arms.paused = bool(c.get("on"))
+            message = "teleop paused" if self.arms.paused else "teleop resumed"
+        elif do == "speed":
+            lo, hi = SPEED_RANGE
+            self.arms.follower.speed = max(lo, min(hi, float(c.get("value"))))
+            message = f"teleop speed {self.arms.follower.speed:.1f} rad/s"
+        elif do == "limp" and self.limp is not None:
+            self.limp()
+            message = "going limp"
+        else:
+            return {"ok": False, "message": f"unknown control {do!r}"}
+        print(f"[dashboard] {message}")
+        return {"ok": True, "message": message}
 
     @staticmethod
     def send(req, body, ctype):

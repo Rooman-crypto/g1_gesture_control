@@ -13,6 +13,7 @@ from .gestures import NAME_BY_ID
 from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
+from .sim_player import block_reason
 from .robot_teleop import RobotTeleop, ARM_SDK_DT
 
 # Actions that stay in their pose: the example holds them 2 s, then releases the arm.
@@ -69,6 +70,8 @@ class RobotArms:
         self.actions = actions
         self.teleop = teleop
         self.available = actions.available
+        self.follower = teleop.follower
+        self.paused = False  # teleop paused (dashboard)
         self.lock = threading.Lock()  # so an action and teleop can't start together
 
     def busy(self):
@@ -83,9 +86,9 @@ class RobotArms:
     def on_teleop(self, text):
         self.teleop.follower.on_message(text)
 
-    def step(self, now, hot=False):
+    def step(self, now, block=None):
         with self.lock:
-            self.teleop.step(now, allowed=not self.actions.busy(), hot=hot)
+            self.teleop.step(now, allowed=not self.actions.busy(), block=block)
 
     def mode_text(self):
         """What the arms do now, for the log."""
@@ -124,7 +127,7 @@ def run_robot(args):
     try:
         next_tick = time.perf_counter()
         while True:
-            arms.step(time.perf_counter(), hot=monitor.too_hot)
+            arms.step(time.perf_counter(), block_reason(monitor, arms))
             on = teleop.mode != "off"
             monitor.tick(arms.mode_text(), teleop.follower.current_targets(),
                          teleop.last_arms if on else None, teleop.weight)

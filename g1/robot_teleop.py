@@ -51,14 +51,15 @@ class RobotTeleop:
         """True while we have (part of) the arms, or angles are waiting to take them."""
         return self.mode != "off" or self.follower.engaged
 
-    def step(self, now, allowed, hot=False):
+    def step(self, now, allowed, block=None):
         """Call every ARM_SDK_DT. allowed = no premade action is playing.
-        hot = an arm motor is too hot: give the arms back, don't take them."""
-        if hot and self.mode in ("in", "on"):
+        block = why teleop isn't allowed now ("too hot", "paused") or None:
+        give the arms back, don't take them."""
+        if block and self.mode in ("in", "on"):
             self.mode = "out"
-            print("teleop: arm motors too hot - giving the arms back to the robot")
+            print(f"teleop: {block} - giving the arms back to the robot")
         if self.mode == "off":
-            if not (self.follower.engaged and allowed and not hot):
+            if not (self.follower.engaged and allowed and not block):
                 return
             if self.state is None:
                 if not self.warned:
@@ -73,7 +74,7 @@ class RobotTeleop:
             print("teleop: taking the arms (rt/arm_sdk)")
 
         arms = self.follower.step(now)
-        if self.mode == "out" and self.follower.engaged and not hot:
+        if self.mode == "out" and self.follower.engaged and not block:
             self.mode = "in"  # you came back while we were letting go
         if self.mode == "in":
             self.weight = min(1.0, self.weight + ARM_SDK_DT / FADE_IN_SEC)

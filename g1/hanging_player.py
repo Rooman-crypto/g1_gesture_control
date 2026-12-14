@@ -5,10 +5,12 @@ gestures on the real arms.
 
 Teleop only: the arms copy yours (camera.py teleop), gestures are ignored.
 The legs and waist are held where they hang. Stop: SELECT on the remote or
-Ctrl+C - the robot goes limp (damping), which is harmless while it hangs.
+Ctrl+C or "go limp" on the dashboard - the robot goes limp (damping), which
+is harmless while it hangs.
 """
 
 import struct
+import threading
 import time
 
 from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
@@ -20,8 +22,8 @@ from unitree_sdk2py.utils.crc import CRC
 from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
-from .sim_player import (SimArms, send, KP, KD, NUM_MOTORS, ARM_START, CONTROL_DT,
-                         MONITOR_EVERY)
+from .sim_player import (SimArms, send, block_reason, KP, KD, NUM_MOTORS, ARM_START,
+                         CONTROL_DT, MONITOR_EVERY)
 
 SELECT_BIT = 3       # the remote's SELECT button in wireless_remote (as in unitree_rl_gym)
 RAMP_SEC = 2.0       # stiffness grows from 0 to full in this time: no jerk at the start
@@ -94,8 +96,10 @@ def run_hanging(args):
 
     player = SimArms(start_q[ARM_START:], args.speed, gestures=False)
     start_inputs(player, args.port)
-    Dashboard("hanging", monitor, player, args.dashboard).start()
-    print("STOP: press SELECT on the remote, or Ctrl+C here - the robot goes limp.")
+    limp = threading.Event()  # set by the dashboard's "go limp" button
+    Dashboard("hanging", monitor, player, args.dashboard, limp=limp.set).start()
+    print("STOP: SELECT on the remote, Ctrl+C here or 'go limp' on the dashboard "
+          "- the robot goes limp.")
 
     cmd = unitree_hg_msg_dds__LowCmd_()
     crc = CRC()
@@ -107,8 +111,11 @@ def run_hanging(args):
             if select_pressed(state["msg"]):
                 print("SELECT pressed on the remote")
                 break
+            if limp.is_set():
+                print("Go limp pressed on the dashboard")
+                break
             ramp = min(1.0, (now - start) / RAMP_SEC)
-            arms = player.step(now, teleop_ok=not monitor.too_hot)
+            arms = player.step(now, block_reason(monitor, player))
             send(pub, cmd, crc, mode_machine, hold + list(arms), [k * ramp for k in KP], KD)
             ticks += 1
             if ticks % MONITOR_EVERY == 0:

@@ -121,7 +121,9 @@ class SimArms:
         self.gestures = GesturePlayer(start_pose)
         self.teleop = TeleopFollower(start_pose, CONTROL_DT, speed)
         self.available = self.gestures.available if gestures else []
-        self.blocked = False  # teleop not allowed (motors too hot)
+        self.follower = self.teleop
+        self.blocked = False  # teleop not allowed now (motors too hot, or paused)
+        self.paused = False   # teleop paused (dashboard)
 
     def busy(self):
         return self.teleop.engaged or self.gestures.busy()
@@ -142,14 +144,15 @@ class SimArms:
             return "teleop"
         return f"gesture:{self.gestures.name}" if self.gestures.busy() else "idle"
 
-    def step(self, now, teleop_ok=True):
-        """teleop_ok=False (motors too hot): the arms go to rest instead of following you."""
-        if teleop_ok:
+    def step(self, now, block=None):
+        """block: why teleop isn't allowed now ("too hot", "paused") or None.
+        Blocked, the arms go to rest instead of following you."""
+        if block is None:
             self.blocked = False
         elif not self.blocked:
             self.blocked = True
             if self.teleop.engaged:
-                self.gestures.go_to(REST_POSE, 3.0, "rest (too hot)")
+                self.gestures.go_to(REST_POSE, 3.0, f"rest ({block})")
         if self.teleop.engaged and not self.blocked:
             pose = self.teleop.step(now)
             self.gestures.take_over(pose)
@@ -201,7 +204,7 @@ def run_sim(args):
     ticks = 0
     try:
         while True:
-            arms = player.step(time.perf_counter())
+            arms = player.step(time.perf_counter(), block_reason(monitor, player))
             send(pub, cmd, crc, mode_machine, legs_and_waist + list(arms))
             ticks += 1
             if ticks % MONITOR_EVERY == 0:
@@ -210,6 +213,13 @@ def run_sim(args):
             time.sleep(max(0.0, next_tick - time.perf_counter()))
     finally:
         monitor.close()
+
+
+def block_reason(monitor, arms):
+    """Why teleop isn't allowed right now, or None."""
+    if monitor.too_hot:
+        return "too hot"
+    return "paused" if arms.paused else None
 
 
 def send(pub, cmd, crc, mode_machine, targets, kp=KP, kd=KD):
