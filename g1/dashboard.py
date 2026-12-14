@@ -4,12 +4,13 @@ only. If anything goes wrong here, the player keeps running without it."""
 
 import json
 import os
+import shutil
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .inputs import CAMERA
-from .monitor import JOINT_NAMES, TEMP_WARN, TEMP_STOP, VOLT_WARN
+from .monitor import JOINT_NAMES, LOGS_DIR, TEMP_WARN, TEMP_STOP, VOLT_WARN
 from .netinfo import interfaces
 
 DEFAULT_PORT = 8080
@@ -67,6 +68,10 @@ class Dashboard:
             self.send_json(req, self.state())
         elif path == "/api/history":
             self.send_json(req, self.monitor.recent())
+        elif path == "/api/logs":
+            self.send_json(req, list_logs())
+        elif path.startswith("/logs/"):
+            send_log(req, path[len("/logs/"):])
         else:
             req.send_error(404)
 
@@ -95,3 +100,48 @@ class Dashboard:
 
     def send_json(self, req, data):
         self.send(req, json.dumps(data).encode(), "application/json")
+
+
+def list_logs():
+    """The logs in logs/, newest first: name, size, when."""
+    if not os.path.isdir(LOGS_DIR):
+        return []
+    found = []
+    for name in os.listdir(LOGS_DIR):
+        if name.endswith(".csv"):
+            st = os.stat(os.path.join(LOGS_DIR, name))
+            found.append((st.st_mtime, {"name": name, "size": st.st_size,
+                                        "time": time.strftime("%Y-%m-%d %H:%M",
+                                                              time.localtime(st.st_mtime))}))
+    return [entry for _, entry in sorted(found, key=lambda x: -x[0])]
+
+
+def send_log(req, name):
+    """The raw CSV; the browser reads it (so the player isn't kept busy)."""
+    if os.path.basename(name) != name or not name.endswith(".csv"):
+        req.send_error(404)
+        return
+    path = os.path.join(LOGS_DIR, name)
+    if not os.path.isfile(path):
+        req.send_error(404)
+        return
+    with open(path, "rb") as f:
+        size = os.fstat(f.fileno()).st_size  # a log still being written keeps growing
+        req.send_response(200)
+        req.send_header("Content-Type", "text/csv; charset=utf-8")
+        req.send_header("Content-Length", str(size))
+        req.end_headers()
+        shutil.copyfileobj(LimitedReader(f, size), req.wfile)
+
+
+class LimitedReader:
+    """Reads at most `size` bytes (the length we promised in the header)."""
+
+    def __init__(self, f, size):
+        self.f, self.left = f, size
+
+    def read(self, n=-1):
+        n = self.left if n < 0 else min(n, self.left)
+        data = self.f.read(n)
+        self.left -= len(data)
+        return data

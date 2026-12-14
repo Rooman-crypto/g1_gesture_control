@@ -50,11 +50,28 @@
   #events li time { color: var(--dim); margin-right: 8px; font-variant-numeric: tabular-nums; }
   #events .none { color: var(--dim); }
   .note { color: var(--dim); font-size: 12px; margin-top: 6px; }
+  [hidden] { display: none !important; }
+  .tabs { display: flex; gap: 4px; margin-right: 6px; }
+  .tabs button { background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 7px;
+                 padding: 3px 12px; font: inherit; cursor: pointer; }
+  .tabs button.on { background: #222836; color: var(--text); }
+  #logs { grid-template-columns: 300px minmax(0, 1fr); }
+  @media (max-width: 1000px) { #logs { grid-template-columns: 1fr; } }
+  #loglist { list-style: none; margin: 0; padding: 0; max-height: 75vh; overflow-y: auto; }
+  #loglist li { padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+  #loglist li:hover { background: #1f2430; }
+  #loglist li.on { background: #24304a; }
+  #loglist .meta { color: var(--dim); font-size: 12px; }
+  .card h2 button { float: right; background: none; border: 1px solid var(--line); color: var(--dim);
+                    border-radius: 6px; font: 12px system-ui, sans-serif; padding: 1px 8px; cursor: pointer; }
+  #logsummary { margin-bottom: 14px; }
+  #logsummary .pill { display: inline-block; margin: 2px 4px 2px 0; }
 </style>
 </head>
 <body>
 <header>
   <h1>G1</h1>
+  <nav class="tabs"><button id="tab-live" class="on">Live</button><button id="tab-logs">Logs</button></nav>
   <span id="kind" class="pill kind">…</span>
   <span id="activity" class="pill">…</span>
   <span id="camera" class="pill">camera …</span>
@@ -86,6 +103,24 @@
         <tbody id="joints"></tbody>
       </table>
       <div class="note">Target: what the player commands (arms). Errors show as ⚠ after the name.</div>
+    </div>
+  </section>
+</main>
+
+<main id="logs" hidden>
+  <section class="card">
+    <h2>Logs <button id="refresh">refresh</button></h2>
+    <ul id="loglist"></ul>
+  </section>
+  <section>
+    <div id="logsummary" class="card">Pick a log on the left.</div>
+    <div class="charts">
+      <div class="card"><canvas id="g-left"></canvas></div>
+      <div class="card"><canvas id="g-right"></canvas></div>
+      <div class="card"><canvas id="g-legs"></canvas></div>
+      <div class="card"><canvas id="g-tilt"></canvas></div>
+      <div class="card"><canvas id="g-torque"></canvas></div>
+      <div class="card"><canvas id="g-temp"></canvas></div>
     </div>
   </section>
 </main>
@@ -298,6 +333,92 @@ function show(st) {
   }
 }
 
+// ---------- logs ----------
+let logRows = null;  // the log on screen, as rows like the live ones
+const MAX_ROWS = 4000;  // a long log is thinned out to this many points
+
+function parseLog(text) {
+  const lines = text.split(/\r?\n/);
+  const header = lines[0].split(",");
+  const idx = {};
+  header.forEach((h, i) => { idx[h] = i; });
+  const body = lines.slice(1).filter(l => l);
+  const step = Math.max(1, Math.ceil(body.length / MAX_ROWS));
+  const names = info.joints.map(n => n.toLowerCase().replace(/ /g, "_"));
+  const cols = p => names.map(n => idx[p + n]);
+  const qi = cols("q_"), taui = cols("tau_"), tempi = cols("temp_");
+  const target = s => ["pitch", "roll", "yaw", "elbow"].map(j => idx[`target_${s}_${j}`]);
+  const tL = target("L"), tR = target("R");
+  const num = (f, i) => (i === undefined || f[i] === "" ? null : +f[i]);
+  const rows = [];
+  for (let k = 0; k < body.length; k += step) {
+    const f = body[k].split(",");
+    if (f.length !== header.length) continue;  // a half-written last line
+    rows.push({
+      t: +f[0], mode: f[1],
+      q: qi.map(i => num(f, i)), tau: taui.map(i => num(f, i)), temp: tempi.map(i => num(f, i)),
+      rpy: [num(f, idx.roll), num(f, idx.pitch)], volt: num(f, idx.volt),
+      targets: { L: f[tL[0]] === "" ? null : tL.map(i => +f[i]),
+                 R: f[tR[0]] === "" ? null : tR.map(i => +f[i]) },
+    });
+  }
+  return rows;
+}
+function summarize(name, rows) {
+  const box = $("logsummary");
+  if (!rows.length) { box.textContent = `${name}: empty`; return; }
+  const dur = rows[rows.length - 1].t - rows[0].t;
+  const teleop = teleopSpans(rows).reduce((a, [x, y]) => a + y - x, 0);
+  let hot = 0, hotT = -1, tilt = 0, volt = null;
+  for (const r of rows) {
+    r.temp.forEach((v, i) => { if (v != null && v > hotT) { hotT = v; hot = i; } });
+    if (r.rpy[0] != null) tilt = Math.max(tilt, Math.abs(r.rpy[0]) * DEG, Math.abs(r.rpy[1]) * DEG);
+    if (r.volt != null) volt = volt == null ? r.volt : Math.min(volt, r.volt);
+  }
+  const p = (text, cls) => `<span class="pill ${cls || ""}">${text}</span>`;
+  box.innerHTML = `<b></b><br>` + p(`${(dur / 60).toFixed(1)} min`) + p(`teleop ${(teleop / 60).toFixed(1)} min`) +
+    p(`hottest: ${info.joints[hot]} ${hotT}°C`, hotT >= info.temp_stop ? "bad" : hotT >= info.temp_warn ? "warn" : "") +
+    p(`most tilt ${tilt.toFixed(1)}°`, tilt > 10 ? "warn" : "") +
+    (volt == null ? "" : p(`lowest battery ${volt.toFixed(1)} V`, volt < info.volt_warn ? "bad" : ""));
+  box.firstChild.textContent = name;
+}
+async function loadLogs() {
+  const ul = $("loglist");
+  const logs = await (await fetch("api/logs")).json();
+  ul.innerHTML = logs.length ? "" : '<li class="meta">No logs yet.</li>';
+  for (const log of logs) {
+    const li = document.createElement("li");
+    li.innerHTML = "<div></div><div class='meta'></div>";
+    li.firstChild.textContent = log.name;
+    li.lastChild.textContent = `${log.time} · ${(log.size / 1e6).toFixed(1)} MB`;
+    li.onclick = () => openLog(log.name, li);
+    ul.appendChild(li);
+  }
+}
+async function openLog(name, li) {
+  for (const x of $("loglist").children) x.classList.toggle("on", x === li);
+  history.replaceState(null, "", "#logs/" + encodeURIComponent(name));
+  $("logsummary").textContent = `Loading ${name}…`;
+  const rows = parseLog(await (await fetch("logs/" + encodeURIComponent(name))).text());
+  logRows = rows;
+  summarize(name, rows);
+  drawLog();
+}
+function drawLog() {
+  if (logRows && logRows.length) drawAll("g-", logRows, logRows[0].t, logRows[logRows.length - 1].t);
+}
+function showTab(tab) {
+  history.replaceState(null, "", tab === "logs" ? "#logs" : "#");
+  $("live").hidden = tab !== "live";
+  $("logs").hidden = tab !== "logs";
+  $("tab-live").classList.toggle("on", tab === "live");
+  $("tab-logs").classList.toggle("on", tab === "logs");
+  if (tab === "logs") { loadLogs(); drawLog(); } else dirty = true;
+}
+$("tab-live").onclick = () => showTab("live");
+$("tab-logs").onclick = () => showTab("logs");
+$("refresh").onclick = loadLogs;
+
 // ---------- polling ----------
 let busy = false;
 async function poll() {
@@ -319,16 +440,21 @@ async function poll() {
   }
 }
 function frame() {
-  if (dirty && hist.length) {
+  if (dirty && hist.length && !$("live").hidden) {
     dirty = false;
     const t1 = hist[hist.length - 1].t;
     drawAll("c-", hist, t1 - LIVE_SEC, t1);
   }
   requestAnimationFrame(frame);
 }
-window.addEventListener("resize", () => { dirty = true; });
+window.addEventListener("resize", () => { dirty = true; if (!$("logs").hidden) drawLog(); });
 setInterval(poll, 100);
-poll();
+poll().then(() => {  // #logs or #logs/<name> in the address opens the logs
+  const m = location.hash.match(/^#logs(?:\/(.+))?$/);
+  if (!m) return;
+  showTab("logs");
+  if (m[1]) openLog(decodeURIComponent(m[1]), null);
+});
 requestAnimationFrame(frame);
 </script>
 </body>
