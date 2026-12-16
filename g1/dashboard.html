@@ -471,8 +471,9 @@ function drawOverlays(tab) {
     if (ov.width !== cv.width || ov.height !== cv.height) { ov.width = cv.width; ov.height = cv.height; }
     ov.style.width = cv.clientWidth + "px"; ov.style.height = cv.clientHeight + "px";
     const c = ov.getContext("2d");
+    c.setTransform(1, 0, 0, 1, 0, 0);  // clear in the canvas's own pixels: with the page zoomed
+    c.clearRect(0, 0, ov.width, ov.height);  // out (dpr < 1) a scaled clear missed a strip
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.clearRect(0, 0, ov.width, ov.height);
     const x = tt => ch.L + (tt - ch.t0) / (ch.t1 - ch.t0) * ch.w;
     const y = v => ch.T + (ch.hi - v) / (ch.hi - ch.lo) * ch.h;
     if (drag && drag.tab === tab) {
