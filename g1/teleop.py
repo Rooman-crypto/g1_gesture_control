@@ -57,8 +57,6 @@ LIMITS = {  # (low, high) for pitch, roll, yaw, elbow, from the G1 model
 }
 VIS_GOOD = 0.9      # keypoints seen at least this surely are fully trusted; less
                     #   sure ones (e.g. half hidden) move the arm less, down to VIS_MIN
-LEAD_SEC = 0.05     # the angles are sent this far ahead (from their speed): makes up
-                    #   for part of the camera's and network's delay
 
 # G1 arm sizes (m), from the robot model: shoulder (roll joint) -> elbow -> wrist.
 ROBOT_UPPER = 0.185
@@ -261,9 +259,8 @@ class Teleop:
                 raw = [q + sure * angle_diff(r, q) for q, r in zip(prev, raw)]
                 new, self.speed[side] = one_euro(prev, self.speed[side], raw, dt)
             self.smoothed[side] = new
-            ahead = [q + LEAD_SEC * v for q, v in zip(new, self.speed[side])]
             calib = None if self.hand_mode else self.calib
-            out[side] = limit(side, apply_calibration(calib, side, ahead))
+            out[side] = limit(side, apply_calibration(calib, side, new))
 
         if self.mirror_arms:
             left = out["R"] and limit("L", mirror(out["R"]))
