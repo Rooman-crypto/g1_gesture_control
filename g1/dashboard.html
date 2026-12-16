@@ -122,6 +122,7 @@
   .pane h2 button { float: right; background: none; border: 1px solid var(--line); color: var(--dim);
                     border-radius: 6px; font: 12px system-ui, sans-serif; padding: 1px 8px; cursor: pointer; }
   .pane h2 { padding-right: 52px; }
+  .pane h2.sub { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); padding-right: 0; }
   #joints td { padding: 2px 6px; }
   .plot { position: relative; flex: 1; min-height: 0; }
   .plot canvas.chart { width: 100%; height: 100%; display: block; }
@@ -172,7 +173,7 @@
     <canvas id="fig-live" class="figure"></canvas>
     <div class="note">Joint colour = temperature; dashed arms = commanded. Hover a graph to see that moment.</div>
   </section>
-  <section class="pane" data-id="controls" data-title="Controls" data-w="4" data-h="7">
+  <section class="pane" data-id="controls" data-title="Controls and remote teleop" data-w="4" data-h="12">
     <h2>Controls</h2>
     <button id="damp" class="btn danger" hidden>DAMPING MODE (stop)</button>
     <div id="stuck" class="stuck" hidden>
@@ -185,6 +186,17 @@
     </div>
     <div id="gestures"></div>
     <div id="ctlmsg" class="note"></div>
+    <h2 class="sub">Remote teleop</h2>
+    <div class="ctlrow">
+      <button id="remote" class="btn">Start remote teleop</button>
+      <button id="remote-back" class="btn" title="the sliders back to where the arms were at the start">Sliders back</button>
+    </div>
+    <div class="arms">
+      <div id="arm-L"><label class="use"><input type="checkbox" id="use-L" checked> left arm</label></div>
+      <div id="arm-R"><label class="use"><input type="checkbox" id="use-R" checked> right arm</label></div>
+    </div>
+    <div id="remotemsg" class="note">The arms follow the sliders at the teleop speed. Stop, or close this
+      page: they go back to rest. An unticked arm goes back to rest. Not while camera.py teleop runs.</div>
   </section>
   <section class="pane chartpane" data-id="left" data-title="Graph: left arm" data-w="4" data-h="5"><canvas id="c-left" class="chart"></canvas></section>
   <section class="pane chartpane" data-id="right" data-title="Graph: right arm" data-w="4" data-h="5"><canvas id="c-right" class="chart"></canvas></section>
@@ -202,19 +214,6 @@
   <section class="pane chartpane" data-id="torque" data-title="Graph: arm torque" data-w="4" data-h="5"><canvas id="c-torque" class="chart"></canvas></section>
   <section class="pane chartpane" data-id="temp" data-title="Graph: hottest motors" data-w="4" data-h="5"><canvas id="c-temp" class="chart"></canvas></section>
   <section class="pane chartpane" data-id="sel" data-title="Graph: selected joints" data-w="8" data-h="6"><div class="selbar"></div><canvas id="c-sel" class="chart"></canvas></section>
-  <section class="pane" data-id="remote" data-title="Remote teleop" data-w="4" data-h="8">
-    <h2>Remote teleop</h2>
-    <div class="ctlrow">
-      <button id="remote" class="btn">Start remote teleop</button>
-      <button id="remote-back" class="btn" title="the sliders back to where the arms were at the start">Sliders back</button>
-    </div>
-    <div class="arms">
-      <div id="arm-L"><label class="use"><input type="checkbox" id="use-L" checked> left arm</label></div>
-      <div id="arm-R"><label class="use"><input type="checkbox" id="use-R" checked> right arm</label></div>
-    </div>
-    <div id="remotemsg" class="note">The arms follow the sliders at the teleop speed. Stop, or close this
-      page: they go back to rest. An unticked arm goes back to rest. Not while camera.py teleop runs.</div>
-  </section>
   <section class="pane" data-id="events" data-title="Events" data-w="4" data-h="7">
     <h2>Events</h2>
     <form id="noteform" class="notebox">
