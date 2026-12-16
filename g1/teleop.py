@@ -66,6 +66,8 @@ ROBOT_SHOULDER_Y = 0.138  # shoulder joints from the middle of the chest, sidewa
 BONE_GROW_SEC = 3.0       # a learned arm part length grows to a longer measurement this fast
 BONE_FORGET = 0.02        # ... and shrinks by this much per second (a new person in view)
 DEPTH_SIGN_M = 0.02       # MediaPipe depth differences below this: unsure if towards or away
+BODY_HZ = 1.0             # your chest's direction is smoothed this much: it turns slowly,
+                          #   but its depth noise made both arms twitch
 DEPTH_MARGIN = 0.06       # an arm part looking at least 94% of its length across the
                           #   picture counts as flat to the camera: a slightly too long
                           #   learned length would otherwise bend a straight arm
@@ -211,6 +213,7 @@ class Teleop:
         self.mirror_arms = mirror_arms  # True: your left arm moves the robot's right arm
         self.hand_mode = hand_mode      # True: copy where your hand is, not your arm's shape
         self.bones = {}                 # learned lengths (m): (side, "upper"/"fore") -> length
+        self.frame = None               # your chest's axes, smoothed
         self.swivel = {"L": None, "R": None}  # hand mode: where the elbow points
         self.smoothed = {"L": None, "R": None}  # measured angles, before calibration
         self.speed = {"L": None, "R": None}     # their smoothed speed, rad/s
@@ -224,6 +227,7 @@ class Teleop:
         out = {"L": None, "R": None}
         if lm is None or world is None:
             self.smoothed = {"L": None, "R": None}
+            self.frame = None
             return out
         vis = [p.visibility for p in lm]
         if vis[L_SHOULDER] < VIS_MIN or vis[R_SHOULDER] < VIS_MIN:
@@ -235,7 +239,7 @@ class Teleop:
                                    ("R", (R_SHOULDER, R_ELBOW, R_WRIST))):
             if vis[el] >= VIS_MIN and vis[wr] >= VIS_MIN:
                 self._fix_depth(side, pts, sh, el, wr, dt)
-        frame = body_frame(pts, vis)
+        frame = self._smooth_frame(body_frame(pts, vis), dt)
 
         def to_body(v):
             return tuple(dot(v, axis) for axis in frame)
@@ -267,6 +271,24 @@ class Teleop:
             right = out["L"] and limit("R", mirror(out["L"]))
             out = {"L": left, "R": right}
         return out
+
+    def _smooth_frame(self, frame, dt):
+        """Your chest's axes, smoothed, kept at right angles to each other.
+        Forward keeps pointing the way it did (a noisy nose depth could flip it
+        for a frame)."""
+        if self.frame is not None:
+            x, y, z = frame
+            if dot(x, self.frame[0]) < 0:
+                x = tuple(-c for c in x)
+            k = smoothing_step(BODY_HZ, dt)
+            x, y, z = (tuple(o + k * (n - o) for o, n in zip(old, new))
+                       for old, new in zip(self.frame, (x, y, z)))
+            y = unit(y)
+            z = unit(sub(z, tuple(dot(z, y) * c for c in y)))
+            x = unit(sub(sub(x, tuple(dot(x, y) * c for c in y)), tuple(dot(x, z) * c for c in z)))
+            frame = (x, y, z)
+        self.frame = frame
+        return frame
 
     def _fix_depth(self, side, pts, sh, el, wr, dt):
         """Correct the elbow's and wrist's depth (in place) from the arm lengths."""

@@ -130,6 +130,25 @@ class HandModeTest(unittest.TestCase):
         for side in "LR":
             self.assertGreater(out[side][3], math.pi / 2 - 0.2)  # bent less than ~11 deg
 
+    def test_noisy_chest_depth_does_not_shake_the_arms(self):
+        # Arms held still forward; only your shoulders', hips' and nose's depth
+        # is noisy (as MediaPipe's is). The arms' angles must stay steady.
+        rnd = random.Random(11)
+        pts = dict(BODY)
+        pts.update({L_ELBOW: (0.0, 0.18, 1.1), R_ELBOW: (0.0, -0.18, 1.1),
+                    L_WRIST: (0.27, 0.18, 1.1), R_WRIST: (0.27, -0.18, 1.1)})
+        tele = Teleop()
+        tele.calib = None
+        pitches = []
+        for k in range(150):
+            noisy = {i: ((f + rnd.gauss(0, 0.03)) if i in BODY else f, l, u)
+                     for i, (f, l, u) in pts.items()}
+            world = person(noisy)
+            out = tele.update(world, world, k / 30)
+            if k > 30:
+                pitches.append(out["L"][0])
+        self.assertLess(max(pitches) - min(pitches), math.radians(6))
+
     def test_shape_mode_is_unchanged_by_the_flag(self):
         pts = dict(BODY)
         pts.update({L_ELBOW: (0.0, 0.2, 1.1), R_ELBOW: (0.0, -0.2, 1.1),
