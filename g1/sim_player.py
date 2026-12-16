@@ -81,11 +81,8 @@ class GesturePlayer:
             self.name = name
 
     def take_over(self, pose):
-        """Teleop has the arms: stop any gesture and follow where they are."""
+        """Teleop has the arms: start the next gesture from where they are."""
         with self.lock:
-            if self.keys and self.name != "startup":
-                print(f"stopped '{self.name}' - teleop")
-            self.keys = []
             self.pose = list(pose)
 
     def step(self, now):
@@ -112,37 +109,36 @@ class GesturePlayer:
             return self.pose
 
 class SimArms:
-    """The sim's arms: gesture keyframes, or your arms while the camera sends
-    arm angles (camera.py teleop). Teleop wins; when it stops, the arms go back
-    to rest and gestures work again."""
+    """The arms of the sim (and of the hanging robot): gesture keyframes, or
+    your arms while arm angles arrive (camera.py teleop, or the dashboard).
+    A gesture can be played during teleop: it takes the arms, and when it is
+    done they go smoothly back to following you."""
 
-    def __init__(self, start_pose, speed=TELEOP_SPEED, gestures=True):
-        """gestures=False: teleop only (hanging mode)."""
+    def __init__(self, start_pose, speed=TELEOP_SPEED):
         self.gestures = GesturePlayer(start_pose)
         self.teleop = TeleopFollower(start_pose, CONTROL_DT, speed)
-        self.available = self.gestures.available if gestures else []
+        self.available = self.gestures.available
         self.follower = self.teleop
         self.blocked = False  # teleop not allowed now (motors too hot, or paused)
         self.paused = False   # teleop paused (dashboard)
 
     def busy(self):
-        return self.teleop.engaged or self.gestures.busy()
+        return self.gestures.busy()
 
     def play(self, name):
-        if not self.available:
-            return f"teleop only here, ignored '{name}'"
-        if self.teleop.engaged:
-            return f"teleop is on, ignored '{name}'"
-        return self.gestures.play(name)
+        message = self.gestures.play(name)
+        if self.teleop.engaged and message.startswith("playing"):
+            message += " - then teleop again"
+        return message
 
     def on_teleop(self, text):
         self.teleop.on_message(text)
 
     def mode_text(self):
         """What the arms do now, for the log."""
-        if self.teleop.engaged and not self.blocked:
-            return "teleop"
-        return f"gesture:{self.gestures.name}" if self.gestures.busy() else "idle"
+        if self.gestures.busy():
+            return f"gesture:{self.gestures.name}"
+        return "teleop" if self.teleop.engaged and not self.blocked else "idle"
 
     def step(self, now, block=None):
         """block: why teleop isn't allowed now ("too hot", "paused") or None.
@@ -151,9 +147,9 @@ class SimArms:
             self.blocked = False
         elif not self.blocked:
             self.blocked = True
-            if self.teleop.engaged:
+            if self.teleop.engaged and not self.gestures.busy():
                 self.gestures.go_to(REST_POSE, 3.0, f"rest ({block})")
-        if self.teleop.engaged and not self.blocked:
+        if self.teleop.engaged and not self.blocked and not self.gestures.busy():
             pose = self.teleop.step(now)
             self.gestures.take_over(pose)
         else:

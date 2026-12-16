@@ -92,6 +92,6 @@ class TeleopFollower:
             at_rest = max(abs(a - b) for a, b in zip(self.pose, self.rest)) < 1e-3
             if self.engaged and not fresh and at_rest:
                 self.engaged = False
-                print("teleop: stopped, arms at rest - gestures work again")
+                print("teleop: stopped, arms at rest")
             return list(self.pose)
 

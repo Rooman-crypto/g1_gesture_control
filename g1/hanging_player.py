@@ -3,7 +3,7 @@ controller is switched off and we command every motor on rt/lowcmd, like in
 the sim. Nothing can fall over, so it's the safe way to try teleop and the
 gestures on the real arms.
 
-Teleop only: the arms copy yours (camera.py teleop), gestures are ignored.
+The arms copy yours (camera.py teleop) and play the sim's gesture keyframes.
 The legs and waist are held where they hang. Stop: SELECT on the remote or
 Ctrl+C or "damping mode" on the dashboard - the robot switches to damping
 mode (all joints soft), which is harmless while it hangs.
@@ -94,7 +94,7 @@ def run_hanging(args):
     mode_machine = msg.mode_machine
     hold = start_q[:ARM_START]  # legs and waist stay where they hang
 
-    player = SimArms(start_q[ARM_START:], args.speed, gestures=False)
+    player = SimArms(start_q[ARM_START:], args.speed)
     start_inputs(player, args.port)
     damp = threading.Event()  # set by the dashboard's "damping mode" button
     Dashboard("hanging", monitor, player, args.dashboard, damp=damp.set).start()

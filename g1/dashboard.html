@@ -369,7 +369,7 @@ async function control(c) {
 }
 function buildControls() {
   const box = $("gestures");
-  box.innerHTML = info.gestures.length ? "" : '<span class="note">Teleop only here: no gestures.</span>';
+  box.innerHTML = "";
   for (const name of info.gestures) {
     if (name === "release arm") continue;
     const b = document.createElement("button");

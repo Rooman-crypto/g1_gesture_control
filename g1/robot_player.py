@@ -41,13 +41,20 @@ class ActionPlayer:
         with self.lock:
             if self.name is not None:
                 return f"busy with '{self.name}', ignored '{name}'"
-            if name not in self.available:
-                return f"'{name}' is not a gesture ('list' shows them)"
-            if action_map.get(name) is None:
-                return f"'{name}' is not in the SDK's action_map"
+            problem = self.problem(name)
+            if problem:
+                return problem
             self.name = name
         threading.Thread(target=self._run, args=(name,), daemon=True).start()
         return f"playing '{name}'"
+
+    def problem(self, name):
+        """Why this name can't be played, or None."""
+        if name not in self.available:
+            return f"'{name}' is not a gesture ('list' shows them)"
+        if action_map.get(name) is None:
+            return f"'{name}' is not in the SDK's action_map"
+        return None
 
     def _run(self, name):
         try:
@@ -64,7 +71,9 @@ class ActionPlayer:
 
 
 class RobotArms:
-    """Premade actions, or teleop - never both at once."""
+    """Premade actions, or teleop - never both at once. A gesture asked for
+    during teleop waits until teleop has handed the arms back to the robot
+    (FADE_OUT_SEC), plays, and then teleop takes the arms again."""
 
     def __init__(self, actions, teleop):
         self.actions = actions
@@ -72,22 +81,34 @@ class RobotArms:
         self.available = actions.available
         self.follower = teleop.follower
         self.paused = False  # teleop paused (dashboard)
+        self.queued = None   # a gesture waiting for teleop to let go of the arms
         self.lock = threading.Lock()  # so an action and teleop can't start together
 
     def busy(self):
-        return self.teleop.active() or self.actions.busy()
+        return self.queued is not None or self.actions.busy()
 
     def play(self, name):
         with self.lock:
-            if self.teleop.active():
-                return f"teleop is on, ignored '{name}'"
-            return self.actions.play(name)
+            if self.teleop.mode == "off":
+                return self.actions.play(name)
+            if self.queued is not None:
+                return f"busy with '{self.queued}', ignored '{name}'"
+            problem = self.actions.problem(name)
+            if problem:
+                return problem
+            self.queued = name
+            return f"'{name}': teleop gives the arms back first, then it plays"
 
     def on_teleop(self, text):
         self.teleop.follower.on_message(text)
 
     def step(self, now, block=None):
         with self.lock:
+            if self.queued is not None and self.teleop.mode == "off":
+                print(self.actions.play(self.queued))
+                self.queued = None
+            if self.queued is not None:
+                block = block or f"playing '{self.queued}'"
             self.teleop.step(now, allowed=not self.actions.busy(), block=block)
 
     def mode_text(self):

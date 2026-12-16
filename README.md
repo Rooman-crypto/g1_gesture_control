@@ -11,7 +11,7 @@ python -m venv .venv
 python3 player.py                  # finds the sim or the real robot by itself
 python3 player.py --sim            # or say which
 python3 player.py --robot eth0
-python3 player.py --robot eth0 --hanging   # robot hanging, teleop only
+python3 player.py --robot eth0 --hanging   # robot hanging (feet off the ground)
                                    # stop: SELECT on the remote, Ctrl+C or the dashboard -> damping mode
 # the player prints a dashboard link (port 8080): open it in any browser
 # every run is logged to logs/ (--no-log: don't)
