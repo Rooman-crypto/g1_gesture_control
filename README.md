@@ -14,6 +14,7 @@ python3 player.py --robot eth0
 python3 player.py --robot eth0 --hanging   # robot hanging (feet off the ground)
                                    # stop: SELECT on the remote, Ctrl+C or the dashboard -> damping mode
 # the player prints a dashboard link (port 8080): open it in any browser
+#   (graphs, logs, gestures, and remote teleop: move the arms with sliders)
 # every run is logged to logs/ (--no-log: don't)
 python3 plot_log.py                # graphs of the newest log (needs matplotlib)
 

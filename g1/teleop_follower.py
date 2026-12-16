@@ -1,4 +1,4 @@
-"""Teleoperation: follow the arm angles sent by camera.py teleop (sim and robot)."""
+"""Teleoperation: follow the arm angles sent by camera.py teleop or the dashboard."""
 
 import json
 import math
@@ -51,7 +51,7 @@ class TeleopFollower:
             self.last_msg = time.monotonic()
             if not self.engaged:
                 self.engaged = True
-                print("teleop: the camera sends arm angles - copying your arms")
+                print("teleop: arm angles arriving - the arms follow them")
 
     def current_targets(self):
         """The angles we follow right now (for the log): {"L": [4] or None, "R": ...}."""

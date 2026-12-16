@@ -1,7 +1,7 @@
 """The dashboard: a web page served by player.py, to watch the robot from any
 browser on the network (http://<player's IP>:8080) and control it a little:
-play a gesture, pause teleop, change the teleop speed, and in hanging mode
-switch the robot to damping mode. No mode switching. Python's standard library only.
+play a gesture, pause teleop, change the teleop speed, move the arms with
+sliders (remote teleop), and in hanging mode switch the robot to damping mode. No mode switching. Python's standard library only.
 If anything goes wrong here, the player keeps running without it."""
 
 import json
@@ -14,9 +14,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .inputs import CAMERA
 from .monitor import JOINT_NAMES, LOGS_DIR, TEMP_WARN, TEMP_STOP, VOLT_WARN
 from .netinfo import interfaces
+from .teleop import LIMITS
 
 DEFAULT_PORT = 8080
 SPEED_RANGE = (0.2, 2.0)  # rad/s: what the speed slider may set
+REMOTE_SEC = 1.0  # remote teleop counts as on while the page sent angles this recently
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
 
 
@@ -30,6 +32,7 @@ class Dashboard:
         self.arms = arms
         self.port = port
         self.damp = damp
+        self.remote_last = -1e9  # when the page last sent arm angles (time.monotonic())
 
     def start(self):
         if not self.port:
@@ -79,7 +82,7 @@ class Dashboard:
                 "kind": self.kind, "joints": JOINT_NAMES,
                 "temp_warn": TEMP_WARN, "temp_stop": TEMP_STOP, "volt_warn": VOLT_WARN,
                 "gestures": self.arms.available, "can_damp": self.damp is not None,
-                "speed_range": SPEED_RANGE,
+                "speed_range": SPEED_RANGE, "limits": LIMITS,
             })
         elif path == "/api/state":
             self.send_json(req, self.state())
@@ -106,11 +109,14 @@ class Dashboard:
             "events": list(self.monitor.events),
             "paused": self.arms.paused,
             "speed": round(self.arms.follower.speed, 2),
+            "remote": now - self.remote_last < REMOTE_SEC,
         }
 
     def control(self, c):
         """One click on the page: {"do": "play"|"pause"|"speed"|"damp", ...}."""
         do = c.get("do")
+        if do == "teleop":
+            return self.remote_teleop(c)
         if do == "play":
             name = str(c.get("name", ""))
             if name not in self.arms.available:
@@ -130,6 +136,19 @@ class Dashboard:
             return {"ok": False, "message": f"unknown control {do!r}"}
         print(f"[dashboard] {message}")
         return {"ok": True, "message": message}
+
+    def remote_teleop(self, c):
+        """Arm angles from the page's sliders, ~10 a second:
+        {"do": "teleop", "L": [pitch, roll, yaw, elbow] (rad) or null, "R": ...}.
+        They go where the camera's arm angles go (the follower checks and clamps them)."""
+        now = time.monotonic()
+        if CAMERA["what"] == "arm angles" and now - CAMERA["last"] < REMOTE_SEC:
+            return {"ok": False, "message": "camera.py teleop is sending arm angles - stop it first"}
+        if now - self.remote_last >= REMOTE_SEC:
+            print("[dashboard] remote teleop: the arms follow the sliders")
+        self.remote_last = now
+        self.arms.on_teleop(json.dumps({s: c.get(s) for s in "LR"}))
+        return {"ok": True, "message": "remote teleop"}
 
     @staticmethod
     def send(req, body, ctype):
