@@ -32,9 +32,16 @@
            grid-auto-flow: row dense; gap: 12px; padding: 12px 14px; }
   @media (max-width: 800px) { .panes { grid-template-columns: 1fr; } .pane { grid-column: 1 / -1 !important; } }
   .pane { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
-          padding: 12px; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column;
+          padding: 12px; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column;
           contain: strict; }  /* a change inside a pane doesn't make the browser lay out the whole page again */
-  .pane.chartpane { padding: 6px 8px; overflow: hidden; }
+  .pane.chartpane { padding: 6px 8px; }
+  /* the content scrolls inside .pane-body, so the pane's tools and resize handles stay put */
+  .pane-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; margin-right: -6px; padding-right: 6px; }
+  .chartpane .pane-body { overflow: hidden; margin-right: 0; padding-right: 0; }
+  .pane-edge { position: absolute; z-index: 2; }
+  .pane-edge.r { top: 10px; bottom: 18px; right: -1px; width: 7px; cursor: ew-resize; }
+  .pane-edge.b { left: 10px; right: 18px; bottom: -1px; height: 7px; cursor: ns-resize; }
+  .pane-edge:hover { background: #5b9cf540; }
   .pane-tools { position: absolute; top: 6px; right: 8px; display: flex; gap: 3px; z-index: 3;
                 opacity: 0; transition: opacity .15s; }
   .pane:hover .pane-tools, .pane.dragging .pane-tools { opacity: 1; }
@@ -724,9 +731,15 @@ function setupPanes(main) {
     tools.className = "pane-tools";
     tools.innerHTML = '<button class="grip" title="drag to move">⠿</button><button title="hide (Panels ▾ shows it again)">×</button>';
     tools.lastChild.onclick = () => { p.hidden = true; saveLayout(main); };
+    const body = document.createElement("div");  // the content scrolls in here, the handles don't
+    body.className = "pane-body";
+    body.append(...p.childNodes);
     const corner = document.createElement("div");
     corner.className = "pane-resize"; corner.title = "drag to resize";
-    p.append(tools, corner);
+    const right = document.createElement("div"), bottom = document.createElement("div");
+    right.className = "pane-edge r"; bottom.className = "pane-edge b";
+    right.title = bottom.title = "drag to resize";
+    p.append(body, tools, corner, right, bottom);
     dragOn(tools.firstChild, (e, start) => {  // move: put the pane before/after the one under the mouse
       const over = document.elementFromPoint(e.clientX, e.clientY);
       const target = over && over.closest(".pane");
@@ -737,12 +750,14 @@ function setupPanes(main) {
       if (!before && target.nextSibling !== p) main.insertBefore(p, target.nextSibling);
     }, () => p.classList.add("dragging"), () => { p.classList.remove("dragging"); saveLayout(main); });
     let w0, h0;
-    dragOn(corner, (e, start) => {  // resize, in whole grid cells
-      const colPx = (main.clientWidth - 28 - (COLS - 1) * GAP_PX) / COLS;
-      const w = Math.max(2, Math.min(COLS, w0 + Math.round((e.clientX - start.x) / (colPx + GAP_PX))));
-      const h = Math.max(2, Math.min(40, h0 + Math.round((e.clientY - start.y) / (ROW_PX + GAP_PX))));
-      if (w !== +p.dataset.w || h !== +p.dataset.h) setSpan(p, w, h);
-    }, () => { w0 = +p.dataset.w; h0 = +p.dataset.h; }, () => saveLayout(main));
+    for (const [handle, dw, dh] of [[corner, 1, 1], [right, 1, 0], [bottom, 0, 1]]) {
+      dragOn(handle, (e, start) => {  // resize, in whole grid cells
+        const colPx = (main.clientWidth - 28 - (COLS - 1) * GAP_PX) / COLS;
+        const w = Math.max(2, Math.min(COLS, w0 + dw * Math.round((e.clientX - start.x) / (colPx + GAP_PX))));
+        const h = Math.max(2, Math.min(40, h0 + dh * Math.round((e.clientY - start.y) / (ROW_PX + GAP_PX))));
+        if (w !== +p.dataset.w || h !== +p.dataset.h) setSpan(p, w, h);
+      }, () => { w0 = +p.dataset.w; h0 = +p.dataset.h; }, () => saveLayout(main));
+    }
   });
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem("g1-layout-" + main.id)); } catch (e) { saved = null; }
