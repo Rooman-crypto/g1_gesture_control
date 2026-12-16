@@ -8,6 +8,13 @@ turning your body doesn't matter). Then we solve which G1 shoulder pitch / roll 
 yaw and elbow angles point the robot's upper arm and forearm the same way.
 The robot copies the SHAPE of your arm, not the exact hand position.
 
+Depth: a webcam can't measure how far a point is from it; MediaPipe guesses,
+and usually guesses too little (an elbow bent towards the camera looks almost
+straight). But your upper arm and forearm never change length. We learn their
+lengths (the longest they were seen, slowly forgotten), and from how long each
+looks across the picture we work out how far it must reach towards or away
+from the camera. MediaPipe only has to say which way - that it gets right.
+
 Hand mode (press h in camera.py, or --hand): the robot's hand goes where YOUR
 hand is instead. Your hand's position from the middle of your chest is scaled
 by (robot arm length / your arm length) - sideways, between your shoulders,
@@ -53,7 +60,10 @@ LIMITS = {  # (low, high) for pitch, roll, yaw, elbow, from the G1 model
 ROBOT_UPPER = 0.185
 ROBOT_FORE = 0.14
 ROBOT_SHOULDER_Y = 0.138  # shoulder joints from the middle of the chest, sideways
-ARM_LEN_SEC = 2.0         # your arm length is averaged over about this long
+
+BONE_GROW_SEC = 1.0       # a learned arm part length grows to a longer measurement this fast
+BONE_FORGET = 0.02        # ... and shrinks by this much per second (a new person in view)
+DEPTH_SIGN_M = 0.02       # MediaPipe depth differences below this: unsure if towards or away
 
 # Smoothing adapts to how fast you move (a "One Euro" filter): a still arm is
 # filtered hard (no jitter), a fast one hardly at all (no lag).
@@ -195,7 +205,7 @@ class Teleop:
     def __init__(self, mirror_arms=False, hand_mode=False):
         self.mirror_arms = mirror_arms  # True: your left arm moves the robot's right arm
         self.hand_mode = hand_mode      # True: copy where your hand is, not your arm's shape
-        self.arm_len = None             # your arm length (m), averaged
+        self.bones = {}                 # learned lengths (m): (side, "upper"/"fore") -> length
         self.swivel = {"L": None, "R": None}  # hand mode: where the elbow points
         self.smoothed = {"L": None, "R": None}  # measured angles, before calibration
         self.speed = {"L": None, "R": None}     # their smoothed speed, rad/s
@@ -216,6 +226,10 @@ class Teleop:
             return out
 
         pts = [(p.x, p.y, p.z) for p in world]
+        for side, (sh, el, wr) in (("L", (L_SHOULDER, L_ELBOW, L_WRIST)),
+                                   ("R", (R_SHOULDER, R_ELBOW, R_WRIST))):
+            if vis[el] >= VIS_MIN and vis[wr] >= VIS_MIN:
+                self._fix_depth(side, pts, sh, el, wr, dt)
         frame = body_frame(pts, vis)
 
         def to_body(v):
@@ -246,15 +260,22 @@ class Teleop:
             out = {"L": left, "R": right}
         return out
 
+    def _fix_depth(self, side, pts, sh, el, wr, dt):
+        """Correct the elbow's and wrist's depth (in place) from the arm lengths."""
+        for part, a, b in (("upper", sh, el), ("fore", el, wr)):
+            seen = math.dist(pts[a], pts[b])
+            self.bones[side, part] = learn_length(self.bones.get((side, part)), seen, dt)
+        old_elbow = pts[el]
+        pts[el] = depth_from_length(pts[sh], pts[el], self.bones[side, "upper"])
+        # the wrist moves with the corrected elbow, then gets its own depth
+        wrist = tuple(w + n - o for w, n, o in zip(pts[wr], pts[el], old_elbow))
+        pts[wr] = depth_from_length(pts[el], wrist, self.bones[side, "fore"])
+
     def _hand_mode(self, side, pts, to_body, joints, upper_h, dt):
         """Hand mode: robot arm directions that put its hand where yours is."""
         sh, el, wr = joints
-        length = (math.dist(pts[sh], pts[el]) + math.dist(pts[el], pts[wr]))
-        if self.arm_len is None:
-            self.arm_len = length
-        else:
-            self.arm_len += (1.0 - math.exp(-dt / ARM_LEN_SEC)) * (length - self.arm_len)
-        scale = (ROBOT_UPPER + ROBOT_FORE) / max(self.arm_len, 0.2)
+        length = self.bones[side, "upper"] + self.bones[side, "fore"]
+        scale = (ROBOT_UPPER + ROBOT_FORE) / max(length, 0.2)
         chest = tuple((a + b) / 2 for a, b in zip(pts[L_SHOULDER], pts[R_SHOULDER]))
         w = to_body(sub(pts[wr], chest))  # your hand, from the middle of your chest
         half = max(math.dist(pts[L_SHOULDER], pts[R_SHOULDER]) / 2, 0.05)
@@ -263,6 +284,26 @@ class Teleop:
         hand = (scale * w[0], y - y0, scale * w[2])  # from the robot's shoulder
         self.swivel[side] = swivel_dir(hand, upper_h, self.swivel[side])
         return hand_directions(hand, self.swivel[side])
+
+
+def learn_length(known, seen, dt):
+    """An arm part's length: grows quickly to a longer measurement (seen across
+    the picture, it is measured best), forgets slowly. MediaPipe's own depth
+    guess only ever makes a part look shorter."""
+    if known is None:
+        return seen
+    if seen > known:
+        return known + (1.0 - math.exp(-dt / BONE_GROW_SEC)) * (seen - known)
+    return known * (1.0 - BONE_FORGET * dt)
+
+
+def depth_from_length(a, b, length):
+    """Point b, with its depth (MediaPipe z) set so that it is `length` from a.
+    How far it reaches across the picture (x, y) is trusted; towards or away
+    comes from MediaPipe's own guess, softly when that guess is close to 0."""
+    dx, dy, dz = sub(b, a)
+    reach = math.sqrt(max(0.0, length * length - dx * dx - dy * dy))
+    return (b[0], b[1], a[2] + reach * math.tanh(dz / DEPTH_SIGN_M))
 
 
 def smoothing_step(hz, dt):

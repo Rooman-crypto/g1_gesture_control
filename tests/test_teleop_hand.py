@@ -1,4 +1,5 @@
-"""Hand mode (g1/teleop.py): the robot's hand goes where yours is."""
+"""Teleop (g1/teleop.py): hand mode (the robot's hand goes where yours is) and
+the depth correction from arm lengths."""
 
 import math
 import random
@@ -17,11 +18,14 @@ def wrist_of(side, angles):
     return tuple(ROBOT_UPPER * u + ROBOT_FORE * f for u, f in zip(upper, fore))
 
 
-def person(points):
-    """Fake MediaPipe output: landmarks given as {index: (x fwd, y left, z up)}."""
+def person(points, depth=1.0):
+    """Fake MediaPipe output for someone facing the camera. Landmarks are given
+    as {index: (forward, left, up)}; MediaPipe has x = right in the picture
+    (= your left), y = down, z = depth (away from the camera). depth < 1: the
+    camera guesses depth too small, as MediaPipe does."""
     world = [SimpleNamespace(x=0.0, y=0.0, z=0.0, visibility=0.0) for _ in range(33)]
-    for i, (x, y, z) in points.items():
-        world[i] = SimpleNamespace(x=x, y=y, z=z, visibility=1.0)
+    for i, (fwd, left, up) in points.items():
+        world[i] = SimpleNamespace(x=left, y=-up, z=-fwd * depth, visibility=1.0)
     return world
 
 
@@ -82,6 +86,29 @@ class HandModeTest(unittest.TestCase):
             self.assertGreater(out[side][3], 1.4)  # elbow about straight (pi/2)
             wrist = wrist_of(side, out[side])
             self.assertLess(abs(wrist[1]), 0.02)  # under the shoulder, not inwards
+
+    def test_depth_comes_from_arm_lengths(self):
+        # Seen first with arms straight out to the sides (lengths measured well),
+        # then with forearms forward and down (elbow bent 45 deg), depth
+        # guessed at 40% (which alone would make the elbow look bent ~22 deg).
+        side_out = dict(BODY)
+        side_out.update({L_ELBOW: (0.0, 0.48, 1.4), R_ELBOW: (0.0, -0.48, 1.4),
+                         L_WRIST: (0.0, 0.763, 1.4), R_WRIST: (0.0, -0.763, 1.4)})
+        forward = dict(BODY)
+        forward.update({L_ELBOW: (0.0, 0.18, 1.1), R_ELBOW: (0.0, -0.18, 1.1),
+                        L_WRIST: (0.2, 0.18, 0.9), R_WRIST: (0.2, -0.18, 0.9)})
+        tele = Teleop()
+        tele.calib = None
+        t = 0.0
+        for _ in range(60):
+            world = person(side_out)
+            tele.update(world, world, t)
+            t += 1 / 30
+        tele.smoothed = {"L": None, "R": None}  # judge the new pose alone
+        world = person(forward, depth=0.4)
+        out = tele.update(world, world, t)
+        for side in "LR":
+            self.assertAlmostEqual(out[side][3], math.pi / 4, delta=0.08)  # bent 45 deg
 
     def test_shape_mode_is_unchanged_by_the_flag(self):
         pts = dict(BODY)
