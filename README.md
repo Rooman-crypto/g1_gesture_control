@@ -21,13 +21,15 @@ python3 plot_log.py                # graphs of the newest log (needs matplotlib)
 
 # camera
 python camera.py                   # show a gesture, the robot does it (standing robot)
-python camera.py teleop            # the robot copies your arms
+python camera.py teleop            # the robot copies your arms' shape
+python camera.py teleop --hand     # the robot's hands go where yours are
 python camera.py --host 10.0.0.5   # only if the player isn't found by itself
 python camera.py --no-video        # don't show the camera window on the dashboard
 python hands.py                    # hand signs instead (table below)
 ```
 
-Keys in the camera window: `c` calibrate, `x` delete the teleop calibration, `f` fullscreen, `q` quit.
+Keys in the camera window: `c` calibrate, `x` delete the teleop calibration,
+`h` teleop: switch between arm shape and hand mode, `f` fullscreen, `q` quit.
 
 | Id  | Gesture       | Show the camera                                    |
 | --: | ------------- | -------------------------------------------------- |

@@ -8,6 +8,15 @@ turning your body doesn't matter). Then we solve which G1 shoulder pitch / roll 
 yaw and elbow angles point the robot's upper arm and forearm the same way.
 The robot copies the SHAPE of your arm, not the exact hand position.
 
+Hand mode (press h in camera.py, or --hand): the robot's hand goes where YOUR
+hand is instead. Your hand's position from the middle of your chest is scaled
+by (robot arm length / your arm length) - sideways, between your shoulders,
+shoulder-to-shoulder instead - and we work out where the robot's
+elbow must be to reach it (the elbow swings around the same side as yours).
+From the elbow and hand we get the arm directions, and the same solver as above
+turns them into angles. Better for two-handed work: hands together = hands
+together. The calibration (made for arm shapes) isn't used in hand mode.
+
 Frames (like the robot's): x forward, y to the left, z up.
 G1 arm joint chain (read from the robot model):
     shoulder pitch  about y, with its axis tilted 16 deg about x (TILT)
@@ -39,6 +48,12 @@ LIMITS = {  # (low, high) for pitch, roll, yaw, elbow, from the G1 model
     "L": [(-3.09, 2.67), (-1.59, 2.25), (-2.62, 2.62), (-1.05, 2.09)],
     "R": [(-3.09, 2.67), (-2.25, 1.59), (-2.62, 2.62), (-1.05, 2.09)],
 }
+
+# G1 arm sizes (m), from the robot model: shoulder (roll joint) -> elbow -> wrist.
+ROBOT_UPPER = 0.185
+ROBOT_FORE = 0.14
+ROBOT_SHOULDER_Y = 0.138  # shoulder joints from the middle of the chest, sideways
+ARM_LEN_SEC = 2.0         # your arm length is averaged over about this long
 
 # Smoothing adapts to how fast you move (a "One Euro" filter): a still arm is
 # filtered hard (no jitter), a fast one hardly at all (no lag).
@@ -101,6 +116,44 @@ def solve_angles(side, upper, fore, prev=None):
     return [p, r_t + a, y, e]
 
 
+def hand_directions(hand, swivel):
+    """Robot upper arm and forearm directions that put its wrist at `hand`
+    (body frame, from the robot's shoulder, metres). Out of reach = as close as
+    it gets. The elbow can swing around the shoulder-hand line without moving
+    the hand: `swivel` is the direction it swings to. Returns (upper, fore)."""
+    lu, lf = ROBOT_UPPER, ROBOT_FORE
+    n = unit(hand)
+    d = clamp(math.sqrt(dot(hand, hand)), abs(lu - lf) + 0.01, 0.999 * (lu + lf))
+    along = (lu * lu - lf * lf + d * d) / (2 * d)  # elbow's distance along the line
+    out = math.sqrt(max(0.0, lu * lu - along * along))  # ... and away from it
+    s = swivel_dir(hand, swivel, None)  # sideways from the shoulder-hand line
+    elbow = tuple(along * a + out * b for a, b in zip(n, s))
+    wrist = tuple(d * a for a in n)
+    return unit(elbow), unit(sub(wrist, elbow))
+
+
+def sideways(y, half, scale):
+    """Your hand's sideways position -> the robot's. Between your shoulders it
+    is shoulder-to-shoulder (hands together stay together, a hand under your
+    shoulder is under the robot's); beyond them, scaled like your arm's reach."""
+    if abs(y) <= half:
+        return y * ROBOT_SHOULDER_Y / half
+    return math.copysign(ROBOT_SHOULDER_Y + (abs(y) - half) * scale, y)
+
+
+def swivel_dir(hand, elbow_hint, prev):
+    """Which way the elbow points, sideways from the shoulder-hand line: like
+    `elbow_hint` (your elbow), or as before if that is unclear (arm straight)."""
+    n = unit(hand)
+    for v in (elbow_hint, prev, (0.0, 0.0, -1.0), (1.0, 0.0, 0.0)):
+        if v is None:
+            continue
+        s = sub(v, tuple(dot(v, n) * a for a in n))
+        if dot(s, s) > 0.15 ** 2 * dot(v, v):
+            return unit(s)
+    return (0.0, 0.0, -1.0)
+
+
 def limit(side, angles):
     return [clamp(v, lo, hi) for v, (lo, hi) in zip(angles, LIMITS[side])]
 
@@ -139,8 +192,11 @@ class Teleop:
     "R": ...} for the ROBOT's left and right arm. None = arm not seen (the
     player then moves that arm back to rest)."""
 
-    def __init__(self, mirror_arms=False):
+    def __init__(self, mirror_arms=False, hand_mode=False):
         self.mirror_arms = mirror_arms  # True: your left arm moves the robot's right arm
+        self.hand_mode = hand_mode      # True: copy where your hand is, not your arm's shape
+        self.arm_len = None             # your arm length (m), averaged
+        self.swivel = {"L": None, "R": None}  # hand mode: where the elbow points
         self.smoothed = {"L": None, "R": None}  # measured angles, before calibration
         self.speed = {"L": None, "R": None}     # their smoothed speed, rad/s
         self.last_t = None
@@ -172,6 +228,8 @@ class Teleop:
                 continue
             upper = unit(to_body(sub(pts[el], pts[sh])))
             fore = unit(to_body(sub(pts[wr], pts[el])))
+            if self.hand_mode:
+                upper, fore = self._hand_mode(side, pts, to_body, (sh, el, wr), upper, dt)
             prev = self.smoothed[side]
             raw = limit(side, solve_angles(side, upper, fore, prev))
             if prev is None:
@@ -179,13 +237,33 @@ class Teleop:
             else:
                 new, self.speed[side] = one_euro(prev, self.speed[side], raw, dt)
             self.smoothed[side] = new
-            out[side] = limit(side, apply_calibration(self.calib, side, new))
+            calib = None if self.hand_mode else self.calib
+            out[side] = limit(side, apply_calibration(calib, side, new))
 
         if self.mirror_arms:
             left = out["R"] and limit("L", mirror(out["R"]))
             right = out["L"] and limit("R", mirror(out["L"]))
             out = {"L": left, "R": right}
         return out
+
+    def _hand_mode(self, side, pts, to_body, joints, upper_h, dt):
+        """Hand mode: robot arm directions that put its hand where yours is."""
+        sh, el, wr = joints
+        length = (math.dist(pts[sh], pts[el]) + math.dist(pts[el], pts[wr]))
+        if self.arm_len is None:
+            self.arm_len = length
+        else:
+            self.arm_len += (1.0 - math.exp(-dt / ARM_LEN_SEC)) * (length - self.arm_len)
+        scale = (ROBOT_UPPER + ROBOT_FORE) / max(self.arm_len, 0.2)
+        chest = tuple((a + b) / 2 for a, b in zip(pts[L_SHOULDER], pts[R_SHOULDER]))
+        w = to_body(sub(pts[wr], chest))  # your hand, from the middle of your chest
+        half = max(math.dist(pts[L_SHOULDER], pts[R_SHOULDER]) / 2, 0.05)
+        y = sideways(w[1], half, scale)
+        y0 = ROBOT_SHOULDER_Y if side == "L" else -ROBOT_SHOULDER_Y
+        hand = (scale * w[0], y - y0, scale * w[2])  # from the robot's shoulder
+        self.swivel[side] = swivel_dir(hand, upper_h, self.swivel[side])
+        return hand_directions(hand, self.swivel[side])
+
 
 def smoothing_step(hz, dt):
     """How far to move towards a new reading this frame, for a cutoff of hz."""
