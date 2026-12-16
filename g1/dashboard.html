@@ -45,6 +45,7 @@
   td.warn { color: var(--warn); font-weight: 600; }
   td.bad { color: var(--bad); font-weight: 700; }
   td.dim { color: #556; }
+  table.health { font-size: 12px; white-space: nowrap; }
   #events { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; font-size: 13px; }
   #events li { padding: 4px 0; border-bottom: 1px solid var(--line); }
   #events li time, #logevents li time { color: var(--dim); margin-right: 8px; font-variant-numeric: tabular-nums; }
@@ -89,6 +90,26 @@
   .card h2 button { float: right; background: none; border: 1px solid var(--line); color: var(--dim);
                     border-radius: 6px; font: 12px system-ui, sans-serif; padding: 1px 8px; cursor: pointer; }
   #logsummary { margin-bottom: 14px; }
+  .plot { position: relative; }
+  .plot canvas.ov { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #logs .plot canvas:not(.ov) { cursor: crosshair; }
+  .charts .wide { grid-column: 1 / -1; }
+  .selbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; font-size: 13px; }
+  .selbar b { font-weight: 600; margin-right: 4px; }
+  .selbar select { background: #11151c; border: 1px solid #323a4b; color: var(--text); border-radius: 6px;
+                   font: inherit; font-size: 12px; padding: 2px 4px; }
+  .chip { border-radius: 999px; padding: 1px 9px; background: #222836; border: 1px solid; cursor: pointer;
+          font: inherit; font-size: 12px; color: var(--text); }
+  .chip:hover { text-decoration: line-through; }
+  tbody#joints tr:not(.group) { cursor: pointer; }
+  tbody#joints tr:not(.group):hover { background: #1f2430; }
+  tbody#joints tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--selc); }
+  #tip { position: fixed; z-index: 5; pointer-events: none; background: #0b0e13ee; border: 1px solid #323a4b;
+         border-radius: 7px; padding: 6px 9px; font-size: 12px; font-variant-numeric: tabular-nums;
+         max-width: 320px; }
+  #tip .row { display: flex; gap: 8px; justify-content: space-between; }
+  #tip .ev { color: var(--warn); margin-top: 3px; }
+  #tip i { display: inline-block; width: 9px; height: 3px; margin: 0 5px 3px 0; }
   #logsummary .pill { display: inline-block; margin: 2px 4px 2px 0; }
 </style>
 </head>
@@ -114,6 +135,7 @@
     <div class="card"><canvas id="c-tilt"></canvas></div>
     <div class="card"><canvas id="c-torque"></canvas></div>
     <div class="card"><canvas id="c-temp"></canvas></div>
+    <div class="card wide"><div class="selbar"></div><canvas id="c-sel"></canvas></div>
   </section>
   <section class="side">
     <div class="card">
@@ -146,16 +168,17 @@
         <button class="btn">Add</button>
       </form>
       <ul id="events"><li class="none">none</li></ul>
-      <div class="note">Also in the log and as lines on the graphs (yellow: warning, blue: note).</div>
+      <div class="note">Also in the log, and on the graphs: yellow line = warning, blue line = note, small tick at the top = the rest.</div>
     </div>
     <div class="card">
       <h2>Loop health</h2>
-      <table>
-        <thead><tr><th></th><th>per s</th><th>worst gap ms</th><th>late</th><th>last</th></tr></thead>
+      <table class="health">
+        <thead><tr><th></th><th>per s</th><th>worst ms</th><th>late</th><th>last</th></tr></thead>
         <tbody id="health"></tbody>
       </table>
       <div class="note">Control loop: the player's commands, 500/s (sim, hanging) or 50/s (standing);
-        late = a gap over 2 periods (total since the start). Page: how long this page waits for the player.</div>
+        worst = the longest gap between two ticks in the last second; late = gaps over 2 periods
+        in the last second (since the start). Page: how long this page waits for the player.</div>
     </div>
     <div class="card">
       <h2>Joints</h2>
@@ -182,10 +205,13 @@
       <div class="card"><canvas id="g-tilt"></canvas></div>
       <div class="card"><canvas id="g-torque"></canvas></div>
       <div class="card"><canvas id="g-temp"></canvas></div>
+      <div class="card wide"><div class="selbar"></div><canvas id="g-sel"></canvas></div>
     </div>
+    <div id="zoomnote" class="note"></div>
   </section>
 </main>
 
+<div id="tip" hidden></div>
 <script>
 "use strict";
 const DEG = 57.2958;
@@ -211,8 +237,8 @@ function fmt(v, step) {
   return v.toFixed(Math.max(0, -Math.floor(Math.log10(step) + 1e-9)));
 }
 // series: [{label, color, dash, t: [...], v: [...]}]; spans: [[t0, t1]] shaded (teleop on);
-// marks: [{t, kind}] events, drawn as thin vertical lines
-const MARK_COLORS = { info: "rgba(160,170,190,0.35)", warn: "rgba(229,184,67,0.8)", note: "rgba(91,156,245,0.9)" };
+// marks: [{t, kind}] events: warnings and notes as vertical lines, the rest as ticks at the top
+const MARK_COLORS = { info: "rgba(160,170,190,0.7)", warn: "rgba(229,184,67,0.8)", note: "rgba(91,156,245,0.9)" };
 function drawChart(canvas, title, series, t0, t1, spans, marks) {
   const dpr = window.devicePixelRatio || 1;
   const W = canvas.clientWidth, H = canvas.clientHeight;
@@ -230,6 +256,7 @@ function drawChart(canvas, title, series, t0, t1, spans, marks) {
   const mid = (hi + lo) / 2;
   lo = mid - span * 0.55; hi = mid + span * 0.55;
   if (t1 <= t0) t1 = t0 + 1;
+  canvas.chart = { L, T, w, h, t0, t1, lo, hi, series, marks: marks || [] };  // for the hover
   const x = t => L + (t - t0) / (t1 - t0) * w;
   const y = v => T + (hi - v) / (hi - lo) * h;
 
@@ -240,9 +267,9 @@ function drawChart(canvas, title, series, t0, t1, spans, marks) {
   }
   for (const m of marks || []) {
     if (m.t < t0 || m.t > t1) continue;
-    const xx = Math.round(x(m.t)) + 0.5;
-    c.strokeStyle = MARK_COLORS[m.kind] || MARK_COLORS.info; c.lineWidth = m.kind === "info" ? 1 : 1.5;
-    c.beginPath(); c.moveTo(xx, T); c.lineTo(xx, T + h); c.stroke();
+    const xx = Math.round(x(m.t)) + 0.5, info = !MARK_COLORS[m.kind] || m.kind === "info";
+    c.strokeStyle = MARK_COLORS[m.kind] || MARK_COLORS.info; c.lineWidth = info ? 1 : 1.5;
+    c.beginPath(); c.moveTo(xx, T); c.lineTo(xx, info ? T + 6 : T + h); c.stroke();  // info: a tick at the top
   }
   c.font = "11px system-ui, sans-serif"; c.lineWidth = 1; c.strokeStyle = "#262c38"; c.fillStyle = "#7d859a";
   const vs = niceStep((hi - lo) / 4);
@@ -325,7 +352,158 @@ function drawAll(prefix, rows, t0, t1, marks) {
   const hottest = names.map((_, i) => i).sort((a, b) => peak[b] - peak[a]).slice(0, 6);
   chart("temp", "Hottest motors °C",
         hottest.map((i, k) => ({ label: names[i], color: COLORS[k], t, v: col(r => r.temp ? r.temp[i] : null) })));
+  const qty = SEL_QTY[selQty], sel = [];
+  selected.forEach((i, k) => {
+    const cmd = r => i >= 15 && r.cmd ? r.cmd[i - 15] : null;
+    if (selQty === "q") {
+      sel.push({ label: names[i], color: COLORS[k], t, v: col(r => r.q ? r.q[i] * DEG : null) });
+      if (i >= 15) sel.push({ label: names[i] + " target", color: COLORS[k], dash: true, t, v: col(r => cmd(r) == null ? null : cmd(r) * DEG) });
+    } else if (selQty === "err") {
+      sel.push({ label: names[i], color: COLORS[k], t, v: col(r => cmd(r) == null || !r.q ? null : (cmd(r) - r.q[i]) * DEG) });
+    } else {
+      sel.push({ label: names[i], color: COLORS[k], t, v: col(r => r[selQty] ? r[selQty][i] : null) });
+    }
+  });
+  chart("sel", selected.length ? `Selected joints: ${qty}` + (selQty === "q" ? "  (dashed = target)" : "")
+                               : "Selected joints: click a joint in the table, or pick one above", sel);
 }
+
+// ---------- selected joints ----------
+const SEL_QTY = { q: "angle °", tau: "torque Nm", temp: "temp °C", err: "target − angle ° (arms)" };
+let selected = [], selQty = "q";
+function toggleJoint(i) {
+  selected = selected.includes(i) ? selected.filter(j => j !== i) : selected.concat(i).slice(-COLORS.length);
+  showSelected();
+}
+function showSelected() {
+  for (const bar of document.querySelectorAll(".selbar")) {
+    bar.innerHTML = "<b>Selected joints</b>";
+    selected.forEach((i, k) => {
+      const chip = document.createElement("button");
+      chip.className = "chip"; chip.style.borderColor = COLORS[k];
+      chip.textContent = info.joints[i]; chip.title = "remove";
+      chip.onclick = () => toggleJoint(i);
+      bar.appendChild(chip);
+    });
+    const add = document.createElement("select");
+    add.innerHTML = "<option value=''>add a joint…</option>" +
+      info.joints.map((n, i) => selected.includes(i) ? "" : `<option value="${i}">${n}</option>`).join("");
+    add.onchange = () => add.value !== "" && toggleJoint(+add.value);
+    const qty = document.createElement("select");
+    qty.innerHTML = Object.entries(SEL_QTY).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+    qty.value = selQty;
+    qty.onchange = () => { selQty = qty.value; showSelected(); };
+    bar.append(add, qty);
+  }
+  for (let i = 0; i < 29; i++) {
+    const row = $("j" + i), k = selected.indexOf(i);
+    row.classList.toggle("sel", k >= 0);
+    if (k >= 0) row.style.setProperty("--selc", COLORS[k]);
+  }
+  dirty = true;
+  if (!$("logs").hidden) drawLog();
+}
+
+// ---------- hover (crosshair and values on every graph) and zoom (logs) ----------
+const hover = { tab: null, cv: null, x: 0, cx: 0, cy: 0 };
+let drag = null;  // {cv, a, b}: dragging across a log graph to zoom in
+function tabCharts(tab) {
+  return [...document.querySelectorAll(`canvas[id^="${tab}"]`)].filter(cv => cv.chart);
+}
+function timeAt(cv, x) {
+  const ch = cv.chart;
+  return ch.t0 + (Math.min(Math.max(x, ch.L), ch.L + ch.w) - ch.L) / ch.w * (ch.t1 - ch.t0);
+}
+function nearest(ts, t) {  // index of the time closest to t (ts sorted)
+  let lo = 0, hi = ts.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (ts[mid] < t) lo = mid; else hi = mid; }
+  return Math.abs(ts[lo] - t) <= Math.abs(ts[hi] - t) ? lo : hi;
+}
+function valueAt(s, t) {
+  if (!s.t.length) return null;
+  const v = s.v[nearest(s.t, t)];
+  return v == null || !isFinite(v) ? null : v;
+}
+function hoverTime() {
+  return hover.cv && hover.cv.chart ? timeAt(hover.cv, hover.x) : null;
+}
+function drawOverlays(tab) {
+  const t = hover.tab === tab ? hoverTime() : null;
+  for (const cv of tabCharts(tab)) {
+    const ov = cv.ov, ch = cv.chart, dpr = window.devicePixelRatio || 1;
+    if (ov.width !== cv.width || ov.height !== cv.height) { ov.width = cv.width; ov.height = cv.height; }
+    ov.style.width = cv.clientWidth + "px"; ov.style.height = cv.clientHeight + "px";
+    const c = ov.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, ov.width, ov.height);
+    const x = tt => ch.L + (tt - ch.t0) / (ch.t1 - ch.t0) * ch.w;
+    const y = v => ch.T + (ch.hi - v) / (ch.hi - ch.lo) * ch.h;
+    if (drag && drag.tab === tab) {
+      const xa = x(Math.min(drag.a, drag.b)), xb = x(Math.max(drag.a, drag.b));
+      c.fillStyle = "rgba(91,156,245,0.18)"; c.fillRect(xa, ch.T, xb - xa, ch.h);
+    }
+    if (t == null || t < ch.t0 || t > ch.t1) continue;
+    const xx = Math.round(x(t)) + 0.5;
+    c.strokeStyle = "rgba(223,227,234,0.55)"; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(xx, ch.T); c.lineTo(xx, ch.T + ch.h); c.stroke();
+    for (const s of ch.series) {
+      const v = valueAt(s, t);
+      if (v == null || s.dash) continue;
+      c.fillStyle = s.color; c.beginPath(); c.arc(xx, y(v), 3, 0, 2 * Math.PI); c.fill();
+    }
+  }
+  showTip(t);
+}
+function showTip(t) {
+  const tip = $("tip"), cv = hover.cv;
+  if (t == null || !cv || !cv.chart || drag) { tip.hidden = true; return; }
+  const ch = cv.chart;
+  const near = (ch.t1 - ch.t0) / ch.w * 4;  // events within 4 pixels
+  let html = `<div class="row"><b>${t.toFixed(2)} s</b></div>`;
+  for (const s of ch.series) {
+    const v = valueAt(s, t);
+    if (v == null || !s.label) continue;
+    html += `<div class="row"><span><i style="background:${s.color}"></i>${esc(s.label)}</span><span>${v.toFixed(1)}</span></div>`;
+  }
+  for (const m of ch.marks) if (Math.abs(m.t - t) <= near) html += `<div class="ev">${esc(m.text)}</div>`;
+  tip.innerHTML = html;
+  tip.hidden = false;
+  const W = tip.offsetWidth, H = tip.offsetHeight;
+  tip.style.left = Math.min(hover.cx + 14, innerWidth - W - 6) + "px";
+  tip.style.top = Math.min(hover.cy + 14, innerHeight - H - 6) + "px";
+}
+function esc(text) {
+  return String(text).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+}
+function setupChart(cv) {
+  const wrap = document.createElement("div");
+  wrap.className = "plot";
+  cv.replaceWith(wrap);
+  cv.ov = document.createElement("canvas");
+  cv.ov.className = "ov";
+  wrap.append(cv, cv.ov);
+  const tab = cv.id.slice(0, 2);
+  cv.addEventListener("mousemove", e => {
+    Object.assign(hover, { tab, cv, x: e.offsetX, cx: e.clientX, cy: e.clientY });
+    if (drag) drag.b = timeAt(cv, e.offsetX);
+    if (cv.chart) drawOverlays(tab);
+  });
+  cv.addEventListener("mouseleave", () => { hover.cv = null; drawOverlays(tab); });
+  if (tab !== "g-") return;  // zoom: logs only
+  cv.addEventListener("mousedown", e => {
+    if (!cv.chart) return;
+    e.preventDefault();
+    drag = { tab, cx0: e.clientX, a: timeAt(cv, e.offsetX), b: timeAt(cv, e.offsetX) };
+  });
+  cv.addEventListener("dblclick", () => zoomLog());
+}
+document.querySelectorAll(".charts canvas").forEach(setupChart);
+window.addEventListener("mouseup", e => {  // the end of a drag, wherever the mouse is
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (Math.abs(e.clientX - d.cx0) > 6 && Math.abs(d.b - d.a) > 0.05) zoomLog(Math.min(d.a, d.b), Math.max(d.a, d.b));
+  else drawOverlays(d.tab);
+});
 
 // ---------- the header and the joint table ----------
 function pill(id, text, cls) {
@@ -345,6 +523,8 @@ function buildTable() {
     const cell = g.insertCell(); cell.colSpan = 5; cell.textContent = title;
     for (let i = a; i < b; i++) {
       const r = body.insertRow(); r.id = "j" + i;
+      r.onclick = () => toggleJoint(i);
+      r.title = "click: show it in the Selected joints graph";
       r.insertCell().textContent = info.joints[i].replace(/^[LR] /, "");
       for (let k = 0; k < 4; k++) r.insertCell();
     }
@@ -385,10 +565,11 @@ function fillHealth(h) {
   const loop = h.loop;
   if (loop) {
     const want = 1000 / loop.period_ms;
-    rows.push(["control loop", loop.rate == null ? "…" : `${loop.rate.toFixed(0)} / ${want.toFixed(0)}`,
+    rows.push(["control loop", loop.rate == null ? "…" : loop.rate.toFixed(0),
                loop.worst_ms, `${loop.late ?? "…"} (${loop.late_total})`, ago(loop),
                loop.ago_ms > 5 * loop.period_ms ? "bad" : loop.late || loop.rate < 0.9 * want ? "warn" : ""]);
   } else rows.push(["control loop", "–", "–", "–", "not running", "bad"]);
+  rows.push(["  should be", loop ? (1000 / loop.period_ms).toFixed(0) : "–", loop ? `< ${(2 * loop.period_ms).toFixed(0)}` : "", "", "", "dim"]);
   const st = h.state;
   rows.push(st ? ["robot state", st.rate ?? "…", st.worst_ms ?? "…", "", ago(st), st.ago_ms > 500 ? "bad" : st.worst_ms > 100 ? "warn" : ""]
                : ["robot state", "–", "–", "", "nothing yet", "bad"]);
@@ -401,7 +582,7 @@ function fillHealth(h) {
   body.innerHTML = "";
   for (const r of rows) {
     const tr = body.insertRow();
-    r.slice(0, 5).forEach((v, k) => { const c = tr.insertCell(); c.textContent = v; if (k) c.className = r[5]; });
+    r.slice(0, 5).forEach((v, k) => { const c = tr.insertCell(); c.textContent = v; if (k || r[5] === "dim") c.className = r[5]; });
   }
 }
 const pageRate = { start: performance.now(), count: 0, worst: 0, lastMs: 0, report: null };
@@ -570,19 +751,17 @@ function eventKind(text) {
 }
 const MAX_ROWS = 4000;  // a long log is thinned out to this many points
 
-function parseLog(text) {
+let logRaw = null;    // the whole log: header, lines and the time of each line
+let logView = null;   // the zoomed-in time range [t0, t1], or null = all of it
+
+function loadLog(text) {
   const lines = text.split(/\r?\n/);
   const header = lines[0].split(",");
   const idx = {};
   header.forEach((h, i) => { idx[h] = i; });
   const body = lines.slice(1).filter(l => l);
-  const step = Math.max(1, Math.ceil(body.length / MAX_ROWS));
-  const names = info.joints.map(n => n.toLowerCase().replace(/ /g, "_"));
-  const cols = p => names.map(n => idx[p + n]);
-  const qi = cols("q_"), taui = cols("tau_"), tempi = cols("temp_");
-  const target = s => ["pitch", "roll", "yaw", "elbow"].map(j => idx[`target_${s}_${j}`]);
-  const tL = target("L"), tR = target("R");
-  const num = (f, i) => (i === undefined || f[i] === "" ? null : +f[i]);
+  const times = new Float64Array(body.length);
+  body.forEach((l, k) => { times[k] = parseFloat(l); });
   logMarks = [];
   if (idx.event === header.length - 1) {  // the event column is the last: a line not ending in "," has one
     for (const line of body) {
@@ -591,13 +770,33 @@ function parseLog(text) {
       for (const text of line.slice(cut + 1).split(" | ")) logMarks.push({ t, kind: eventKind(text), text });
     }
   }
+  logRaw = { header, idx, body, times };
+}
+function firstAtOrAfter(times, t) {  // binary search
+  let lo = 0, hi = times.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (times[mid] < t) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+// the log's rows from t0 to t1 (all of it without arguments), thinned out to MAX_ROWS:
+// zoomed in, you see every row
+function logRowsIn(t0 = -Infinity, t1 = Infinity) {
+  const { header, idx, body, times } = logRaw;
+  const k0 = firstAtOrAfter(times, t0), k1 = firstAtOrAfter(times, t1 + 1e-9);
+  const step = Math.max(1, Math.ceil((k1 - k0) / MAX_ROWS));
+  const names = info.joints.map(n => n.toLowerCase().replace(/ /g, "_"));
+  const cols = p => names.map(n => idx[p + n]);
+  const qi = cols("q_"), taui = cols("tau_"), tempi = cols("temp_"), cmdi = cols("cmd_").slice(15);
+  const target = s => ["pitch", "roll", "yaw", "elbow"].map(j => idx[`target_${s}_${j}`]);
+  const tL = target("L"), tR = target("R");
+  const num = (f, i) => (i === undefined || f[i] === "" ? null : +f[i]);
   const rows = [];
-  for (let k = 0; k < body.length; k += step) {
+  for (let k = k0; k < k1; k += step) {
     const f = body[k].split(",");
     if (f.length !== header.length) continue;  // a half-written last line
     rows.push({
       t: +f[0], mode: f[1],
       q: qi.map(i => num(f, i)), tau: taui.map(i => num(f, i)), temp: tempi.map(i => num(f, i)),
+      cmd: f[cmdi[0]] === "" || cmdi[0] === undefined ? null : cmdi.map(i => +f[i]),
       rpy: [num(f, idx.roll), num(f, idx.pitch)], volt: num(f, idx.volt), loop: num(f, idx.loop_ms),
       targets: { L: f[tL[0]] === "" ? null : tL.map(i => +f[i]),
                  R: f[tR[0]] === "" ? null : tR.map(i => +f[i]) },
@@ -648,13 +847,25 @@ async function openLog(name, li) {
   for (const x of $("loglist").children) x.classList.toggle("on", x === li);
   history.replaceState(null, "", "#logs/" + encodeURIComponent(name));
   $("logsummary").textContent = `Loading ${name}…`;
-  const rows = parseLog(await (await fetch("logs/" + encodeURIComponent(name))).text());
-  logRows = rows;
-  summarize(name, rows);
+  loadLog(await (await fetch("logs/" + encodeURIComponent(name))).text());
+  logView = null;
+  logRows = logRowsIn();
+  summarize(name, logRows);
+  drawLog();
+}
+function zoomLog(t0, t1) {  // no arguments: zoom out
+  if (!logRaw) return;
+  logView = t0 == null ? null : [t0, t1];
+  logRows = logView ? logRowsIn(t0, t1) : logRowsIn();
   drawLog();
 }
 function drawLog() {
-  if (logRows && logRows.length) drawAll("g-", logRows, logRows[0].t, logRows[logRows.length - 1].t, logMarks);
+  if (!logRows || !logRows.length) return;
+  const [t0, t1] = logView || [logRows[0].t, logRows[logRows.length - 1].t];
+  drawAll("g-", logRows, t0, t1, logMarks);
+  drawOverlays("g-");
+  $("zoomnote").textContent = logView ? `${t0.toFixed(1)}–${t1.toFixed(1)} s, every row · double-click: zoom out`
+                                      : "Drag across a graph to zoom in.";
 }
 function showTab(tab) {
   history.replaceState(null, "", tab === "logs" ? "#logs" : "#");
@@ -678,6 +889,7 @@ async function poll() {
       info = await (await fetch("api/info")).json();
       pill("kind", { sim: "SIM", robot: "ROBOT (standing)", hanging: "HANGING" }[info.kind] || info.kind);
       buildTable();
+      showSelected();
       buildControls();
       buildRemote();
       hist = await (await fetch("api/history")).json();  // the graphs start full
@@ -698,6 +910,7 @@ function frame() {
     dirty = false;
     const t1 = hist[hist.length - 1].t;
     drawAll("c-", hist, Math.max(hist[0].t, t1 - LIVE_SEC), t1, liveMarks);
+    drawOverlays("c-");
   }
   requestAnimationFrame(frame);
 }
