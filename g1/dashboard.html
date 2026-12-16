@@ -59,7 +59,16 @@
   .menubox { position: absolute; right: 0; top: 30px; z-index: 6; background: var(--card); border: 1px solid #323a4b;
              border-radius: 8px; padding: 8px 10px; min-width: 220px; box-shadow: 0 8px 24px #0008; }
   .menubox label { display: block; padding: 3px 0; white-space: nowrap; cursor: pointer; }
-  .menubox .btn { margin-top: 8px; width: 100%; }
+  .menubox { max-height: calc(100vh - 70px); overflow-y: auto; }
+  .menubox .btn { margin: 8px 0 4px; width: 100%; }
+  .menubox .mhead { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin: 8px 0 3px; }
+  .menubox .mhead:first-child { margin-top: 0; }
+  .mitem { display: flex; }
+  .mitem button { flex: 1; text-align: left; background: none; border: 0; color: var(--text); font: inherit;
+                  font-size: 13px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+  .mitem button:hover { background: #222836; }
+  .mitem button.on { color: #9cc1ff; }
+  .mitem button.del { flex: 0; color: var(--dim); }
   .pane h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim);
              margin: 0 0 8px; font-weight: 600; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
@@ -159,7 +168,7 @@
   <span id="tilt" class="pill">tilt –</span>
   <span id="hottest" class="pill">hottest –</span>
   <span id="conn" class="pill">connecting…</span>
-  <span class="menu"><button id="panels-btn" class="btn">Panels ▾</button><div id="panels" class="menubox" hidden></div></span>
+  <span class="menu"><button id="panels-btn" class="btn">Layout ▾</button><div id="panels" class="menubox" hidden></div></span>
 </header>
 
 <main id="live" class="panes">
@@ -624,7 +633,7 @@ function drawFigure(canvas, row) {
   }
   const scale = Math.min((W / 2 - 8) / 1.1, (H - 26) / 1.85);  // px per metre: 1.1 m wide, 1.85 m high per view
   const views = [{ name: "front", cx: W / 4, sx: v => v[1] }, { name: "side (facing right)", cx: 3 * W / 4, sx: v => v[0] }];
-  const ground = H - 14;
+  const ground = Math.min(H - 14, H / 2 + 0.92 * scale + 6);  // the figure in the middle when there's room
   for (const view of views) {
     const X = v => view.cx + view.sx(turn(v)) * scale, Y = v => ground - turn(v)[2] * scale;
     c.strokeStyle = "#262c38"; c.lineWidth = 1;
@@ -697,20 +706,63 @@ function setupChart(cv) {
 }
 document.querySelectorAll("canvas.chart").forEach(setupChart);
 
-// ---------- panes: move (grip), resize (corner), hide (×); the layout is kept in this browser ----------
-const ROW_PX = 40, GAP_PX = 12, COLS = 12;
+// ---------- panes: move (grip), resize (corner, edges), hide (×); layouts kept in this browser ----------
+const GAP_PX = 12, COLS = 12, MIN_ROW_PX = 18;
+// built-in layouts: [pane, columns (of 12), rows]; a pane not listed is hidden. Most are 16 rows high
+// and fit the window: the row height stretches to fill it.
+const LAYOUTS = {
+  live: {
+    "Teleop": [["camera", 5, 10], ["robot", 3, 10], ["controls", 4, 16], ["left", 4, 6], ["right", 4, 6]],
+    "Teleop + joints": [["camera", 5, 9], ["controls", 4, 16], ["joints", 3, 16], ["left", 5, 7]],
+    "Teleop + notes": [["camera", 5, 9], ["controls", 4, 16], ["events", 3, 16], ["left", 5, 7]],
+    "Camera big": [["camera", 9, 16], ["controls", 3, 16]],
+    "Arms": [["left", 4, 8], ["right", 4, 8], ["controls", 4, 16], ["torque", 4, 8], ["robot", 4, 8]],
+    "Joints": [["joints", 4, 16], ["sel", 8, 8], ["torque", 4, 8], ["temp", 4, 8]],
+    "Heat and health": [["temp", 6, 8], ["robot", 3, 8], ["health", 3, 8], ["torque", 6, 8], ["events", 6, 8]],
+    "Balance and legs": [["legs", 6, 8], ["tilt", 6, 8], ["robot", 4, 8], ["controls", 4, 8], ["temp", 4, 8]],
+    "Everything (scrolls)": null,  // every pane, at the sizes written in the page
+  },
+  logs: {
+    "Overview": [["loglist", 3, 16], ["summary", 9, 3], ["left", 3, 6], ["right", 3, 6], ["robot", 3, 13],
+                 ["tilt", 3, 7], ["temp", 3, 7]],
+    "Arms": [["loglist", 2, 16], ["summary", 10, 3], ["left", 5, 7], ["right", 5, 7], ["torque", 5, 6], ["sel", 5, 6]],
+    "Heat and battery": [["loglist", 2, 16], ["summary", 10, 3], ["temp", 7, 13], ["robot", 3, 13]],
+    "Balance": [["loglist", 2, 16], ["summary", 10, 3], ["tilt", 5, 7], ["legs", 5, 7], ["robot", 4, 6], ["torque", 6, 6]],
+    "Selected joints": [["loglist", 2, 16], ["summary", 10, 3], ["sel", 7, 13], ["robot", 3, 13]],
+    "Everything (scrolls)": null,
+  },
+};
 function panesOf(main) { return [...main.children].filter(p => p.classList.contains("pane")); }
 function setSpan(p, w, h) {
   p.dataset.w = w; p.dataset.h = h;
   p.style.gridColumn = `span ${w}`; p.style.gridRow = `span ${h}`;
 }
-function saveLayout(main) {
+function readJSON(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
+}
+function layoutNow(main, name) {  // the panes as they are now
   const panes = panesOf(main);
-  localStorage.setItem("g1-layout-" + main.id, JSON.stringify({
-    order: panes.map(p => p.dataset.id),
+  return {
+    name, order: panes.map(p => p.dataset.id),
     hidden: panes.filter(p => p.hidden).map(p => p.dataset.id),
     size: Object.fromEntries(panes.map(p => [p.dataset.id, [+p.dataset.w, +p.dataset.h]])),
-  }));
+  };
+}
+function builtIn(main, name) {  // a built-in layout, in the form layoutNow gives
+  const spec = LAYOUTS[main.id][name];
+  const panes = panesOf(main).sort((a, b) => a.dataset.home - b.dataset.home);
+  if (!spec) return { name, order: panes.map(p => p.dataset.id), hidden: [],
+                      size: Object.fromEntries(panes.map(p => [p.dataset.id, [+p.dataset.dw, +p.dataset.dh]])) };
+  const listed = spec.map(([id]) => id), rest = panes.map(p => p.dataset.id).filter(id => !listed.includes(id));
+  return { name, order: listed.concat(rest), hidden: rest,
+           size: Object.fromEntries(spec.map(([id, w, h]) => [id, [w, h]])) };
+}
+function saveLayout(main, name) {  // after a change: the layout keeps its name, marked as changed
+  const old = readJSON("g1-layout-" + main.id);
+  const now = layoutNow(main, name || (old && old.name));
+  now.changed = !name;
+  localStorage.setItem("g1-layout-" + main.id, JSON.stringify(now));
+  fit(main);
 }
 function applyLayout(main, saved) {
   const panes = panesOf(main), byId = Object.fromEntries(panes.map(p => [p.dataset.id, p]));
@@ -722,13 +774,34 @@ function applyLayout(main, saved) {
     setSpan(p, size ? size[0] : +p.dataset.dw, size ? size[1] : +p.dataset.dh);
     p.hidden = !!saved && saved.hidden.includes(p.dataset.id);
   }
+  fit(main);
+}
+function useLayout(main, layout) {
+  applyLayout(main, layout);
+  saveLayout(main, layout.name);
+  redrawSoon();
+}
+// fit to the window: the row height that makes the visible panes just fill it, so the page doesn't scroll
+// (a layout too tall for that keeps the usual 40 px rows and scrolls; so does a narrow screen)
+function fitOn() { return localStorage.getItem("g1-fit") !== "off"; }
+function rowPx(main) { return parseFloat(getComputedStyle(main).gridAutoRows) || 40; }
+function fit(main) {
+  if (main.hidden) return;
+  const panes = panesOf(main).filter(p => !p.hidden);
+  if (!fitOn() || innerWidth <= 800 || !panes.length) { main.style.gridAutoRows = ""; return; }
+  const top = main.getBoundingClientRect().top + 12;  // the grid's padding
+  const bottom = Math.max(...panes.map(p => p.getBoundingClientRect().bottom));
+  const rows = Math.max(1, Math.round((bottom - top + GAP_PX) / (rowPx(main) + GAP_PX)));
+  const room = innerHeight - main.offsetTop - 24 - 1;
+  const px = Math.floor((room - (rows - 1) * GAP_PX) / rows);
+  main.style.gridAutoRows = px >= MIN_ROW_PX ? px + "px" : "";
 }
 function setupPanes(main) {
   panesOf(main).forEach((p, i) => {
     Object.assign(p.dataset, { dw: p.dataset.w, dh: p.dataset.h, home: i });  // the defaults
     const tools = document.createElement("div");
     tools.className = "pane-tools";
-    tools.innerHTML = '<button class="grip" title="drag to move">⠿</button><button title="hide (Panels ▾ shows it again)">×</button>';
+    tools.innerHTML = '<button class="grip" title="drag to move">⠿</button><button title="hide (Layout ▾ shows it again)">×</button>';
     tools.lastChild.onclick = () => { p.hidden = true; saveLayout(main); };
     const body = document.createElement("div");  // the content scrolls in here, the handles don't
     body.className = "pane-body";
@@ -748,19 +821,18 @@ function setupPanes(main) {
       if (before && p.nextSibling !== target) main.insertBefore(p, target);
       if (!before && target.nextSibling !== p) main.insertBefore(p, target.nextSibling);
     }, () => p.classList.add("dragging"), () => { p.classList.remove("dragging"); saveLayout(main); });
-    let w0, h0;
+    let w0, h0, row;
     for (const [handle, dw, dh] of [[corner, 1, 1], [right, 1, 0], [bottom, 0, 1]]) {
       dragOn(handle, (e, start) => {  // resize, in whole grid cells
         const colPx = (main.clientWidth - 28 - (COLS - 1) * GAP_PX) / COLS;
         const w = Math.max(2, Math.min(COLS, w0 + dw * Math.round((e.clientX - start.x) / (colPx + GAP_PX))));
-        const h = Math.max(2, Math.min(40, h0 + dh * Math.round((e.clientY - start.y) / (ROW_PX + GAP_PX))));
+        const h = Math.max(2, Math.min(40, h0 + dh * Math.round((e.clientY - start.y) / (row + GAP_PX))));
         if (w !== +p.dataset.w || h !== +p.dataset.h) setSpan(p, w, h);
-      }, () => { w0 = +p.dataset.w; h0 = +p.dataset.h; }, () => saveLayout(main));
+      }, () => { w0 = +p.dataset.w; h0 = +p.dataset.h; row = rowPx(main); }, () => saveLayout(main));
     }
   });
-  let saved = null;
-  try { saved = JSON.parse(localStorage.getItem("g1-layout-" + main.id)); } catch (e) { saved = null; }
-  applyLayout(main, saved);
+  const saved = readJSON("g1-layout-" + main.id);
+  applyLayout(main, saved && saved.order ? saved : builtIn(main, Object.keys(LAYOUTS[main.id])[0]));
   new ResizeObserver(redrawSoon).observe(main);
   panesOf(main).forEach(p => { new ResizeObserver(redrawSoon).observe(p); visibility.observe(p); });
 }
@@ -808,23 +880,61 @@ function redrawSoon() {  // a pane changed size: redraw once, at the next frame
 }
 function showPanelsMenu() {
   const box = $("panels"), main = $("live").hidden ? $("logs") : $("live");
+  const now = readJSON("g1-layout-" + main.id) || {};
+  const mine = readJSON("g1-layouts-" + main.id) || {};
   box.innerHTML = "";
+  const head = text => { const h = document.createElement("div"); h.className = "mhead"; h.textContent = text; box.appendChild(h); };
+  const item = (name, layout, del) => {
+    const row = document.createElement("div"); row.className = "mitem";
+    const b = document.createElement("button");
+    b.textContent = (name === now.name ? "✓ " : "") + name + (name === now.name && now.changed ? " (changed)" : "");
+    b.classList.toggle("on", name === now.name);
+    b.onclick = () => { useLayout(main, layout); showPanelsMenu(); };
+    row.appendChild(b);
+    if (del) {
+      const x = document.createElement("button"); x.className = "del"; x.textContent = "×"; x.title = "delete this layout";
+      x.onclick = () => { if (confirm(`Delete the layout "${name}"?`)) { delete mine[name]; storeMine(); showPanelsMenu(); } };
+      row.appendChild(x);
+    }
+    box.appendChild(row);
+  };
+  const storeMine = () => localStorage.setItem("g1-layouts-" + main.id, JSON.stringify(mine));
+  head("Layouts");
+  for (const name of Object.keys(LAYOUTS[main.id])) item(name, builtIn(main, name), false);
+  if (Object.keys(mine).length) head("Yours");
+  for (const [name, layout] of Object.entries(mine)) item(name, layout, true);
+  const save = document.createElement("button");
+  save.className = "btn"; save.textContent = "Save this layout as…";
+  save.onclick = () => {
+    const name = (prompt("A name for this layout:", now.changed || !now.name ? "" : now.name) || "").trim();
+    if (!name) return;
+    if (LAYOUTS[main.id][name] !== undefined) { alert("That's the name of a built-in layout: pick another."); return; }
+    mine[name] = layoutNow(main, name);
+    storeMine();
+    saveLayout(main, name);
+    showPanelsMenu();
+  };
+  box.appendChild(save);
+  const fitBox = document.createElement("label");
+  fitBox.innerHTML = "<input type='checkbox'> fit to the window (no page scrolling)";
+  fitBox.firstChild.checked = fitOn();
+  fitBox.firstChild.onchange = () => { localStorage.setItem("g1-fit", fitBox.firstChild.checked ? "on" : "off"); fit(main); };
+  box.appendChild(fitBox);
+  head("Panes");
   for (const p of panesOf(main)) {
     const label = document.createElement("label");
     label.innerHTML = "<input type='checkbox'> ";
     label.append(p.dataset.title);
     label.firstChild.checked = !p.hidden;
-    label.firstChild.onchange = () => { p.hidden = !label.firstChild.checked; saveLayout(main); redrawSoon(); };
+    label.firstChild.onchange = () => { p.hidden = !label.firstChild.checked; saveLayout(main); redrawSoon(); showPanelsMenu(); };
     box.appendChild(label);
   }
-  const reset = document.createElement("button");
-  reset.className = "btn"; reset.textContent = "Reset this layout";
-  reset.onclick = () => { localStorage.removeItem("g1-layout-" + main.id); applyLayout(main, null); showPanelsMenu(); redrawSoon(); };
-  box.appendChild(reset);
   box.hidden = false;
 }
 $("panels-btn").onclick = e => { e.stopPropagation(); $("panels").hidden ? showPanelsMenu() : ($("panels").hidden = true); };
-document.addEventListener("click", e => { if (!e.target.closest(".menu")) $("panels").hidden = true; });
+document.addEventListener("click", e => {  // a click outside the menu closes it (the path: the menu redraws itself)
+  if (!e.composedPath().some(n => n.classList && n.classList.contains("menu"))) $("panels").hidden = true;
+});
 setupPanes($("live"));
 setupPanes($("logs"));
 window.addEventListener("mouseup", e => {  // the end of a drag, wherever the mouse is
@@ -1229,6 +1339,7 @@ function showTab(tab) {
   $("logs").hidden = tab !== "logs";
   $("tab-live").classList.toggle("on", tab === "live");
   $("tab-logs").classList.toggle("on", tab === "logs");
+  fit($(tab));
   if (lastState) showVideo(lastState);
   if (tab === "logs") { loadLogs(); drawLog(); } else dirty = true;
 }
@@ -1271,7 +1382,7 @@ function frame() {
   }
   requestAnimationFrame(frame);
 }
-window.addEventListener("resize", () => { dirty = true; if (!$("logs").hidden) drawLog(); });
+window.addEventListener("resize", () => { fit($("live")); fit($("logs")); dirty = true; if (!$("logs").hidden) drawLog(); });
 setInterval(poll, 100);
 poll().then(() => {  // #logs or #logs/<name> in the address opens the logs
   const m = location.hash.match(/^#logs(?:\/(.+))?$/);
