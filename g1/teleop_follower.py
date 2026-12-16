@@ -13,7 +13,9 @@ TELEOP_SPEED = 1.2    # rad/s: the fastest any arm joint may move (--speed chang
 FOLLOW_SEC = 0.3      # the arm covers ~63% of the remaining way in this time, so it
                       #   slows down smoothly near the target instead of stopping hard
 REST_SPEED = 0.8      # rad/s: speed when going back to rest
-LOST_SEC = 0.5        # no angles for this long = tracking lost -> arms go to rest
+LOST_SEC = 0.5        # no angles for an arm for this long = tracking lost -> it goes to rest;
+                      #   a shorter dropout (the camera missing an arm for a few frames)
+                      #   just holds it where it was, instead of a twitch towards rest and back
 
 
 class TeleopFollower:
@@ -29,6 +31,7 @@ class TeleopFollower:
         self.lock = threading.Lock()
         self.pose = list(start_pose)
         self.targets = {"L": None, "R": None}  # [pitch, roll, yaw, elbow] or None
+        self.seen = {"L": 0.0, "R": 0.0}        # when each arm's angles last came
         self.last_msg = 0.0
         self.last_step = None
         self.tracking = {"L": False, "R": False}
@@ -48,17 +51,26 @@ class TeleopFollower:
                     return
                 targets[side] = [max(lo, min(hi, v)) for v, (lo, hi) in zip(t, LIMITS[side])]
         with self.lock:
-            self.targets = targets
-            self.last_msg = time.monotonic()
+            now = time.monotonic()
+            for side, t in targets.items():
+                if t is not None:  # an arm not tracked in this message keeps its last angles
+                    self.targets[side] = t
+                    self.seen[side] = now
+            self.last_msg = now
             if not self.engaged:
                 self.engaged = True
                 event("teleop: arm angles arriving - the arms follow them")
 
+    def _target(self, side, now):
+        """The angles this arm follows now, or None (not tracked for LOST_SEC)."""
+        t = self.targets[side]
+        return t if t is not None and now - self.seen[side] < LOST_SEC else None
+
     def current_targets(self):
         """The angles we follow right now (for the log): {"L": [4] or None, "R": ...}."""
         with self.lock:
-            fresh = time.monotonic() - self.last_msg < LOST_SEC
-            return {s: (list(t) if fresh and t else None) for s, t in self.targets.items()}
+            now = time.monotonic()
+            return {s: (list(t) if (t := self._target(s, now)) else None) for s in ("L", "R")}
 
     def take_over(self, pose, rest=None):
         """Start from this arm pose (someone else had the arms until now).
@@ -74,9 +86,10 @@ class TeleopFollower:
             # dt capped at 2 control ticks: even after a stall the arms can't jump
             dt = 0.0 if self.last_step is None else min(now - self.last_step, 2 * self.control_dt)
             self.last_step = now
-            fresh = time.monotonic() - self.last_msg < LOST_SEC
+            mono = time.monotonic()
+            fresh = mono - self.last_msg < LOST_SEC
             for side, offset in (("L", 0), ("R", 7)):
-                target = self.targets[side] if fresh else None
+                target = self._target(side, mono)
                 tracking = target is not None
                 if tracking != self.tracking[side]:
                     self.tracking[side] = tracking
