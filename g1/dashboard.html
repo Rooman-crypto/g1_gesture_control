@@ -82,7 +82,9 @@
   .tabs button.on { background: #222836; color: var(--text); }
   #logs { grid-template-columns: 300px minmax(0, 1fr); }
   @media (max-width: 1000px) { #logs { grid-template-columns: 1fr; } }
-  #loglist { list-style: none; margin: 0; padding: 0; max-height: 75vh; overflow-y: auto; }
+  #loglist { list-style: none; margin: 0; padding: 0; max-height: 45vh; overflow-y: auto; }
+  canvas.figure { width: 100%; height: 320px; display: block; }
+  #figtime { float: right; text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
   #loglist li { padding: 7px 8px; border-radius: 7px; cursor: pointer; }
   #loglist li:hover { background: #1f2430; }
   #loglist li.on { background: #24304a; }
@@ -139,6 +141,11 @@
   </section>
   <section class="side">
     <div class="card">
+      <h2>Robot</h2>
+      <canvas id="fig-live" class="figure"></canvas>
+      <div class="note">Joint colour = temperature; dashed arms = what the player commands. Hover a graph to see that moment.</div>
+    </div>
+    <div class="card">
       <h2>Controls</h2>
       <button id="damp" class="btn danger" hidden>DAMPING MODE (stop)</button>
       <div class="ctlrow" style="margin-top: 10px">
@@ -192,9 +199,16 @@
 </main>
 
 <main id="logs" hidden>
-  <section class="card">
-    <h2>Logs <button id="refresh">refresh</button></h2>
-    <ul id="loglist"></ul>
+  <section class="side">
+    <div class="card">
+      <h2>Logs <button id="refresh">refresh</button></h2>
+      <ul id="loglist"></ul>
+    </div>
+    <div class="card">
+      <h2>Robot <span id="figtime"></span></h2>
+      <canvas id="fig-log" class="figure"></canvas>
+      <div class="note">At the time under the mouse on the graphs (or the end).</div>
+    </div>
   </section>
   <section>
     <div id="logsummary" class="card">Pick a log on the left.</div>
@@ -453,7 +467,145 @@ function drawOverlays(tab) {
     }
   }
   showTip(t);
+  showFigures();
 }
+function rowAt(rows, t) {  // the row closest to time t
+  if (!rows || !rows.length) return null;
+  let lo = 0, hi = rows.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (rows[mid].t < t) lo = mid; else hi = mid; }
+  return Math.abs(rows[lo].t - t) <= Math.abs(rows[hi].t - t) ? rows[lo] : rows[hi];
+}
+function showFigures() {
+  if (!info) return;
+  const tl = hover.tab === "c-" ? hoverTime() : null;
+  if (!$("live").hidden && hist.length) drawFigure($("fig-live"), tl == null ? hist[hist.length - 1] : rowAt(hist, tl));
+  if (!$("logs").hidden && logRows && logRows.length) {
+    const tg = hover.tab === "g-" ? hoverTime() : null;
+    const r = tg == null ? logRows[logRows.length - 1] : rowAt(logRows, tg);
+    $("figtime").textContent = r.t.toFixed(2) + " s";
+    drawFigure($("fig-log"), r);
+  }
+}
+
+// ---------- the robot figure: front and side view, from the G1 model (forward kinematics) ----------
+// Body 2..30 = motor 0..28: [parent body, position in the parent, rotation (quaternion w x y z) or null,
+// joint axis]. Body 1 = the pelvis. From Unitree's G1 MuJoCo model (29 DoF).
+const G1_BODIES = [
+  [1, [0, 0.0645, -0.1027], null, "y"], [2, [0, 0.052, -0.0305], [0.9962, 0, -0.0873, 0], "x"],
+  [3, [0.025, 0, -0.1241], null, "z"], [4, [-0.0783, 0.0021, -0.1773], [0.9962, 0, 0.0873, 0], "y"],
+  [5, [0, -0.0001, -0.3], null, "y"], [6, [0, 0, -0.0176], null, "x"],
+  [1, [0, -0.0645, -0.1027], null, "y"], [8, [0, -0.052, -0.0305], [0.9962, 0, -0.0873, 0], "x"],
+  [9, [0.025, 0, -0.1241], null, "z"], [10, [-0.0783, -0.0021, -0.1773], [0.9962, 0, 0.0873, 0], "y"],
+  [11, [0, 0.0001, -0.3], null, "y"], [12, [0, 0, -0.0176], null, "x"],
+  [1, [0, 0, 0], null, "z"], [14, [-0.004, 0, 0.044], null, "x"], [15, [0, 0, 0], null, "y"],
+  [16, [0.004, 0.1002, 0.2478], [0.9903, 0.1392, 0, -0.0001], "y"], [17, [0, 0.038, -0.0138], [0.9903, -0.1392, 0, 0], "x"],
+  [18, [0, 0.0062, -0.1032], null, "z"], [19, [0.0158, 0, -0.0805], null, "y"],
+  [20, [0.1, 0.0019, -0.01], null, "x"], [21, [0.038, 0, 0], null, "y"], [22, [0.046, 0, 0], null, "z"],
+  [16, [0.004, -0.1002, 0.2478], [0.9903, -0.1392, 0, 0.0001], "y"], [24, [0, -0.038, -0.0138], [0.9903, 0.1392, 0, 0], "x"],
+  [25, [0, -0.0062, -0.1032], null, "z"], [26, [0.0158, 0, -0.0805], null, "y"],
+  [27, [0.1, -0.0019, -0.01], null, "x"], [28, [0.038, 0, 0], null, "y"], [29, [0.046, 0, 0], null, "z"],
+];
+const PELVIS_Z = 0.79;
+function mat(a, b) {  // 3x3 matrices as arrays of rows
+  return a.map(r => [0, 1, 2].map(j => r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j]));
+}
+function apply(m, v) { return m.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]); }
+function quatMat([w, x, y, z]) {
+  return [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+          [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+          [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]];
+}
+function axisMat(axis, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return axis === "x" ? [[1, 0, 0], [0, c, -s], [0, s, c]]
+       : axis === "y" ? [[c, 0, s], [0, 1, 0], [-s, 0, c]] : [[c, -s, 0], [s, c, 0], [0, 0, 1]];
+}
+// q: the 29 joint angles. Returns {p: body -> [x, y, z], R: body -> rotation}, pelvis at (0, 0, PELVIS_Z), level.
+function g1Kinematics(q) {
+  const p = { 1: [0, 0, PELVIS_Z] }, R = { 1: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] };
+  G1_BODIES.forEach(([parent, pos, quat, axis], i) => {
+    const b = i + 2, Rp = R[parent];
+    const off = apply(Rp, pos);
+    p[b] = [p[parent][0] + off[0], p[parent][1] + off[1], p[parent][2] + off[2]];
+    R[b] = mat(quat ? mat(Rp, quatMat(quat)) : Rp, axisMat(axis, q[i] || 0));
+  });
+  return { p, R };
+}
+function point(k, body, local) {  // a point given in a body's frame, in the world
+  const v = apply(k.R[body], local);
+  return [k.p[body][0] + v[0], k.p[body][1] + v[1], k.p[body][2] + v[2]];
+}
+const ARM_BODIES = [[17, 18, 19, 20, 21, 22, 23], [24, 25, 26, 27, 28, 29, 30]];
+// the stick figure's lines: [from, to] as body numbers, or [body, local point] pairs
+function figureLines(k) {
+  const neck = point(k, 16, [0.004, 0, 0.2478]), head = point(k, 16, [0.004, 0, 0.43]);
+  const P = b => k.p[b];
+  const lines = [[P(1), P(2)], [P(1), P(8)], [P(1), point(k, 16, [0, 0, 0.05])], [point(k, 16, [0, 0, 0.05]), neck], [neck, head]];
+  for (const leg of [[2, 3, 4, 5, 6, 7], [8, 9, 10, 11, 12, 13]]) {
+    for (let j = 1; j < leg.length; j++) lines.push([P(leg[j - 1]), P(leg[j])]);
+    const ankle = leg[leg.length - 1];
+    lines.push([point(k, ankle, [-0.05, 0, -0.035]), point(k, ankle, [0.13, 0, -0.035])]);  // the foot
+  }
+  return { lines, arms: ARM_BODIES.map(arm => [neck, ...arm.map(P), point(k, arm[6], [0.08, 0, 0])]), head };
+}
+function tempColor(t) {
+  if (t == null) return "#8b93a5";
+  const warn = info.temp_warn, stop = info.temp_stop;
+  if (t >= stop) return "#ec5f67";
+  if (t >= warn) return "#e5b843";
+  return t >= warn - 10 ? "#c9d36a" : "#4cc38a";
+}
+function drawFigure(canvas, row) {
+  const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  }
+  const c = canvas.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, W, H);
+  if (!row || !row.q || row.q[0] == null) return;
+  // the body's tilt from the IMU (in the torso): turn the whole figure so the torso has that tilt
+  const k = g1Kinematics(row.q);
+  const [roll, pitch] = row.rpy || [0, 0];
+  const imu = mat(axisMat("y", pitch || 0), axisMat("x", roll || 0));
+  const Rt = k.R[16], tilt = mat(imu, [0, 1, 2].map(i => [Rt[0][i], Rt[1][i], Rt[2][i]]));  // imu * torso^T
+  const turn = v => { const d = apply(tilt, [v[0], v[1], v[2] - PELVIS_Z]); return [d[0], d[1], d[2] + PELVIS_Z]; };
+  const fig = figureLines(k);
+  let cmdArms = null;
+  if (row.cmd) {
+    const qc = row.q.slice(0, 15).concat(row.cmd);
+    cmdArms = figureLines(g1Kinematics(qc)).arms;
+  }
+  const scale = Math.min((W / 2 - 8) / 1.1, (H - 26) / 1.85);  // px per metre: 1.1 m wide, 1.85 m high per view
+  const views = [{ name: "front", cx: W / 4, sx: v => v[1] }, { name: "side (facing right)", cx: 3 * W / 4, sx: v => v[0] }];
+  const ground = H - 14;
+  for (const view of views) {
+    const X = v => view.cx + view.sx(turn(v)) * scale, Y = v => ground - turn(v)[2] * scale;
+    c.strokeStyle = "#262c38"; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(view.cx - 0.5 * scale, ground + 0.5); c.lineTo(view.cx + 0.5 * scale, ground + 0.5); c.stroke();
+    c.fillStyle = "#7d859a"; c.font = "11px system-ui, sans-serif"; c.textAlign = "center";
+    c.fillText(view.name, view.cx, 12);
+    const line = (a, b) => { c.beginPath(); c.moveTo(X(a), Y(a)); c.lineTo(X(b), Y(b)); c.stroke(); };
+    const path = pts => { c.beginPath(); pts.forEach((v, j) => j ? c.lineTo(X(v), Y(v)) : c.moveTo(X(v), Y(v))); c.stroke(); };
+    c.lineCap = "round"; c.lineJoin = "round";
+    if (cmdArms) {
+      c.strokeStyle = "rgba(91,156,245,0.8)"; c.lineWidth = 1.5; c.setLineDash([4, 3]);
+      cmdArms.forEach(path);
+      c.setLineDash([]);
+    }
+    c.strokeStyle = "#c3c9d4"; c.lineWidth = 3;
+    fig.lines.forEach(([a, b]) => line(a, b));
+    fig.arms.forEach(path);
+    c.fillStyle = "#c3c9d4";
+    c.beginPath(); c.arc(X(fig.head), Y(fig.head), 0.075 * scale, 0, 2 * Math.PI); c.fill();
+    for (let i = 0; i < 29; i++) {  // every motor, coloured by its temperature
+      const v = k.p[i + 2];
+      c.fillStyle = tempColor(row.temp ? row.temp[i] : null);
+      c.beginPath(); c.arc(X(v), Y(v), 3.2, 0, 2 * Math.PI); c.fill();
+    }
+  }
+}
+
 function showTip(t) {
   const tip = $("tip"), cv = hover.cv;
   if (t == null || !cv || !cv.chart || drag) { tip.hidden = true; return; }
@@ -910,7 +1062,7 @@ function frame() {
     dirty = false;
     const t1 = hist[hist.length - 1].t;
     drawAll("c-", hist, Math.max(hist[0].t, t1 - LIVE_SEC), t1, liveMarks);
-    drawOverlays("c-");
+    drawOverlays("c-");  // and the figure
   }
   requestAnimationFrame(frame);
 }
