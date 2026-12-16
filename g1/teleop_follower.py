@@ -10,8 +10,9 @@ from .sim_poses import REST_POSE
 from .teleop import LIMITS
 
 TELEOP_SPEED = 2.0    # rad/s: the fastest any arm joint may move (--speed changes it)
-FOLLOW_SEC = 0.03     # the arm covers ~63% of the remaining way to the replayed
-                      #   angles in this time (they already move smoothly, see step())
+FOLLOW_SEC = 0.08     # the arm closes ~63% of a gap to the replayed angles in this time
+ACCEL = 15.0          # rad/s^2: the arm speeds up and slows down at most this hard,
+                      #   like a real arm: no sudden starts and stops
 MAX_DQ = 3.0          # rad/s: the most joint speed we ever send along with a target
 REST_SPEED = 0.8      # rad/s: speed when going back to rest
 LOST_SEC = 0.5        # no angles for an arm for this long = tracking lost -> it goes to rest;
@@ -31,6 +32,7 @@ class TeleopFollower:
         self.rest = list(rest_pose)   # where untracked arms go (14 values)
         self.lock = threading.Lock()
         self.pose = list(start_pose)
+        self.vel = [0.0] * len(start_pose)      # how fast each joint moves now, rad/s
         self.targets = {"L": None, "R": None}  # [pitch, roll, yaw, elbow] or None
         self.seen = {"L": 0.0, "R": 0.0}        # when each arm's angles last came
         self.before = {"L": None, "R": None}    # (time, angles) of the message before that
@@ -75,18 +77,26 @@ class TeleopFollower:
         return t if t is not None and now - self.seen[side] < LOST_SEC else None
 
     def _replay(self, side, now):
-        """The angles to follow now: your motion replayed one message late,
-        moving smoothly from the previous message's angles to the latest over
-        the time between them, so the arm moves at the speed you moved."""
+        """The angles to follow now and how fast they move: your motion replayed
+        one message late, moving smoothly from the previous message's angles to
+        the latest over the time between them, so the arm moves at the speed
+        you moved. Returns (None, None) for an arm not tracked."""
         t = self._target(side, now)
-        if t is None or self.before[side] is None:
-            return t
+        if t is None:
+            return None, None
+        still = [0.0] * len(t)
+        if self.before[side] is None:
+            return t, still
         t0, a = self.before[side]
         t1 = self.seen[side]
         if t1 <= t0 or len(a) != len(t):
-            return t
-        k = max(0.0, min(1.0, (now - self.msg_dt - t0) / (t1 - t0)))
-        return [x + k * (y - x) for x, y in zip(a, t)]
+            return t, still
+        k = (now - self.msg_dt - t0) / (t1 - t0)
+        if k >= 1.0:
+            return t, still
+        rate = [(y - x) / (t1 - t0) for x, y in zip(a, t)] if k > 0.0 else still
+        k = max(0.0, k)
+        return [x + k * (y - x) for x, y in zip(a, t)], rate
 
     def current_targets(self):
         """The angles we follow right now (for the log): {"L": [4] or None, "R": ...}."""
@@ -99,6 +109,7 @@ class TeleopFollower:
         rest: also make this the pose untracked arms go back to."""
         with self.lock:
             self.pose = list(pose)
+            self.vel = [0.0] * len(self.pose)
             if rest is not None:
                 self.rest = list(rest)
             self.last_step = None
@@ -111,7 +122,7 @@ class TeleopFollower:
             mono = time.monotonic()
             fresh = mono - self.last_msg < LOST_SEC
             for side, offset in (("L", 0), ("R", 7)):
-                target = self._replay(side, mono)
+                target, rate = self._replay(side, mono)
                 tracking = target is not None
                 if tracking != self.tracking[side]:
                     self.tracking[side] = tracking
@@ -119,18 +130,37 @@ class TeleopFollower:
                     event(f"{arm_name} arm: {'following you' if tracking else 'lost - back to rest'}")
                 rest = self.rest[offset:offset + 7]
                 goal = (target + rest[4:]) if tracking else rest  # wrists stay as at rest
-                max_step = (self.speed if tracking else REST_SPEED) * dt
-                follow = 1.0 - math.exp(-dt / FOLLOW_SEC) if tracking else 1.0
+                rate = (rate + [0.0] * 3) if tracking else [0.0] * 7
+                top = self.speed if tracking else REST_SPEED
                 for i in range(7):
-                    q = self.pose[offset + i]
-                    move = (goal[i] - q) * follow
-                    self.pose[offset + i] = q + max(-max_step, min(max_step, move))
+                    j = offset + i
+                    self.pose[j], self.vel[j] = glide(self.pose[j], self.vel[j],
+                                                      goal[i], rate[i], top, dt)
             at_rest = max(abs(a - b) for a, b in zip(self.pose, self.rest)) < 1e-3
             if self.engaged and not fresh and at_rest:
                 self.engaged = False
                 event("teleop: stopped, arms at rest")
             return list(self.pose)
 
+
+
+def glide(q, v, goal, rate, top, dt):
+    """One step of a joint towards `goal` (which itself moves at `rate`):
+    (new angle, new speed). Moves along with your motion, closes the gap
+    within ~FOLLOW_SEC, never faster than `top`, and speeds up and brakes at
+    most ACCEL, braking in time to stop on the goal instead of overshooting."""
+    if dt <= 0.0:
+        return q, v
+    gap = goal - q
+    # the fastest we can go and still stop at the goal
+    catch_up = min(abs(gap) / FOLLOW_SEC, math.sqrt(2.0 * ACCEL * abs(gap)))
+    want = max(-top, min(top, rate + math.copysign(catch_up, gap)))
+    step = ACCEL * dt
+    v += max(-step, min(step, want - v))
+    move = v * dt
+    if gap * move > 0 and abs(move) > abs(gap) and abs(rate) < 1e-9 and abs(v) <= step:
+        return goal, 0.0  # arrived (no overshoot by rounding)
+    return q + move, v
 
 
 class SpeedMeter:

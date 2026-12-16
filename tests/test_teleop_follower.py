@@ -42,17 +42,35 @@ def speeds(out, start, end):
 
 class FollowerTest(unittest.TestCase):
     def test_arm_moves_at_your_speed(self):
-        # you move at 1 rad/s for 1.5 s: the arm moves at 1 rad/s too, steadily
-        out = run(lambda t: min(max(t - 0.5, 0.0), 1.5), 3.0)
-        v = speeds(out, 1.0, 1.8)
-        self.assertAlmostEqual(sum(v) / len(v), 1.0, delta=0.05)
-        self.assertLess(max(v), 1.1)  # no rushing ahead and waiting
-        self.assertGreater(min(v), 0.95)
+        # a smooth 1 rad move in 1 s (peak 1.9 rad/s): the arm's speed follows
+        # yours, a little late, without rushing ahead and waiting
+        def you(t):
+            s = min(max(t - 0.5, 0.0), 1.0)
+            return 10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5
+        for control_dt in (0.002, 0.02):  # simulator / real robot
+            out = run(you, 2.5, control_dt=control_dt)
+            for t, q in out:
+                if 0.6 <= t <= 1.6:  # at most ~0.1 s behind you, never ahead
+                    self.assertGreater(q, you(t - 0.1) - 0.01)
+                    self.assertLess(q, you(t) + 0.01)
+            self.assertLess(max(q for _, q in out), 1.0 + 0.005)  # no overshoot
+            self.assertAlmostEqual(out[-1][1], 1.0, delta=1e-3)
+            self.assertLess(max(speeds(out, 0.0, 2.5)), 2.0 + 1e-6)
+
+    def test_arm_speeds_up_and_brakes_smoothly(self):
+        # you jump (the camera lost you for a moment): the arm doesn't start
+        # or stop suddenly
+        out = run(lambda t: 0.0 if t < 0.5 else 1.0, 2.0)
+        v = speeds(out, 0.0, 2.0)
+        accel = [(b - a) / 0.002 for a, b in zip(v, v[1:])]
+        self.assertLess(max(map(abs, accel)), tf.ACCEL + 0.5)
 
     def test_arm_arrives_and_stays(self):
         out = run(lambda t: min(max(t - 0.5, 0.0), 1.5), 3.0)
         self.assertAlmostEqual(out[-1][1], 1.5, delta=0.01)
-        self.assertLess(max(q for _, q in out), 1.5 + 0.01)  # no overshoot
+        # stopping dead from 1 rad/s (no real arm does): the arm brakes, a
+        # little past where you stopped (< 2 deg), then settles there
+        self.assertLess(max(q for _, q in out), 1.5 + 0.035)
 
     def test_a_jump_is_still_limited_to_the_speed_cap(self):
         out = run(lambda t: 0.0 if t < 0.5 else 1.5, 2.0)
