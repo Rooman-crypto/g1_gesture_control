@@ -7,7 +7,7 @@ import time
 
 from .events import event
 from .sim_poses import REST_POSE
-from .teleop import LIMITS
+from .teleop import LIMITS, WRIST_LIMITS
 
 TELEOP_SPEED = 2.0    # rad/s: the fastest any arm joint may move (--speed changes it)
 FOLLOW_SEC = 0.1      # the arm covers ~63% of the remaining way in this time, so it
@@ -40,18 +40,20 @@ class TeleopFollower:
         self.engaged = False
 
     def on_message(self, text):
-        """text = JSON like {"L": [p, r, y, e] or null, "R": ...}"""
+        """text = JSON like {"L": [p, r, y, e] or null, "R": ...}; 7 values per
+        arm = with wrist roll, pitch, yaw (else the wrists stay at rest)."""
         try:
             data = json.loads(text)
-            targets = {s: (list(map(float, data[s]))[:4] if data.get(s) else None)
+            targets = {s: (list(map(float, data[s]))[:7] if data.get(s) else None)
                        for s in ("L", "R")}
         except (ValueError, TypeError, KeyError, AttributeError):
             return
         for side, t in targets.items():  # never trust the network: check and clamp
             if t is not None:
-                if len(t) != 4 or not all(math.isfinite(v) for v in t):
+                if len(t) not in (4, 7) or not all(math.isfinite(v) for v in t):
                     return
-                targets[side] = [max(lo, min(hi, v)) for v, (lo, hi) in zip(t, LIMITS[side])]
+                targets[side] = [max(lo, min(hi, v))
+                                 for v, (lo, hi) in zip(t, LIMITS[side] + WRIST_LIMITS)]
         with self.lock:
             now = time.monotonic()
             for side, t in targets.items():
@@ -69,10 +71,10 @@ class TeleopFollower:
         return t if t is not None and now - self.seen[side] < LOST_SEC else None
 
     def current_targets(self):
-        """The angles we follow right now (for the log): {"L": [4] or None, "R": ...}."""
+        """The arm angles we follow right now (for the log): {"L": [4] or None, "R": ...}."""
         with self.lock:
             now = time.monotonic()
-            return {s: (list(t) if (t := self._target(s, now)) else None) for s in ("L", "R")}
+            return {s: (list(t[:4]) if (t := self._target(s, now)) else None) for s in ("L", "R")}
 
     def take_over(self, pose, rest=None):
         """Start from this arm pose (someone else had the arms until now).
@@ -98,7 +100,12 @@ class TeleopFollower:
                     arm_name = "left" if side == "L" else "right"
                     event(f"{arm_name} arm: {'following you' if tracking else 'lost - back to rest'}")
                 rest = self.rest[offset:offset + 7]
-                goal = (target + rest[4:]) if tracking else rest  # wrists stay as at rest
+                if not tracking:
+                    goal = rest
+                elif len(target) == 7:
+                    goal = target
+                else:
+                    goal = target + rest[4:]  # no wrist angles: wrists stay as at rest
                 max_step = (self.speed if tracking else REST_SPEED) * dt
                 follow = 1.0 - math.exp(-dt / FOLLOW_SEC) if tracking else 1.0
                 for i in range(7):

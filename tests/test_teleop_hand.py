@@ -7,9 +7,10 @@ import unittest
 from types import SimpleNamespace
 
 from g1.landmarks import (NOSE, L_SHOULDER, R_SHOULDER, L_ELBOW, R_ELBOW,
-                          L_WRIST, R_WRIST, L_HIP, R_HIP)
-from g1.teleop import (Teleop, arm_directions, hand_directions, solve_angles,
-                       ROBOT_UPPER, ROBOT_FORE, ROBOT_SHOULDER_Y)
+                          L_WRIST, R_WRIST, L_HIP, R_HIP, L_PINKY, L_INDEX, R_PINKY, R_INDEX)
+from g1.teleop import (Teleop, arm_directions, hand_directions, solve_angles, wrist_angles,
+                       ROBOT_UPPER, ROBOT_FORE, ROBOT_SHOULDER_Y, TILT)
+from g1.vectors import rot_x, rot_y, rot_z
 
 
 def wrist_of(side, angles):
@@ -33,7 +34,53 @@ BODY = {NOSE: (0.1, 0.0, 1.6), L_SHOULDER: (0.0, 0.18, 1.4), R_SHOULDER: (0.0, -
         L_HIP: (0.0, 0.1, 0.9), R_HIP: (0.0, -0.1, 0.9)}
 
 
+def hand_of(side, angles):
+    """Robot hand direction and palm direction (body frame) for 7 angles."""
+    p, r, y, e, wr, wp, wy = angles
+    a = TILT[side]
+
+    def body(v):  # hand frame -> forearm -> body
+        v = rot_x(rot_y(rot_z(v, wy), wp), wr)
+        v = rot_y(v, e)
+        v = rot_z(v, y)
+        v = rot_x(v, r - a)
+        v = rot_y(v, p)
+        return rot_x(v, a)
+
+    palm = (0.0, -1.0, 0.0) if side == "L" else (0.0, 1.0, 0.0)
+    return body((1.0, 0.0, 0.0)), body(palm)
+
+
 class HandModeTest(unittest.TestCase):
+    def test_wrist_angles_undo_the_hand_pose(self):
+        rnd = random.Random(5)
+        for _ in range(200):
+            side = rnd.choice("LR")
+            arm = [rnd.uniform(-2, 1), rnd.uniform(-1, 1), rnd.uniform(-1.5, 1.5), rnd.uniform(-0.8, 1.8)]
+            wrist = [rnd.uniform(-1.5, 1.5), rnd.uniform(-1.3, 1.3), rnd.uniform(-1.5, 1.5)]
+            hand, palm = hand_of(side, arm + wrist)
+            got = wrist_angles(side, arm, hand, palm)
+            for g, w in zip(got, wrist):
+                self.assertAlmostEqual(g, w, places=6)
+
+    def test_hand_straight_on_the_forearm_palm_inwards_is_wrist_zero(self):
+        # elbow bent 90 deg, forearms forward, thumbs up: palms face each other
+        pts = dict(BODY)
+        pts.update({L_ELBOW: (0.0, 0.18, 1.1), R_ELBOW: (0.0, -0.18, 1.1),
+                    L_WRIST: (0.25, 0.18, 1.1), R_WRIST: (0.25, -0.18, 1.1),
+                    L_INDEX: (0.33, 0.18, 1.12), L_PINKY: (0.33, 0.18, 1.08),
+                    R_INDEX: (0.33, -0.18, 1.12), R_PINKY: (0.33, -0.18, 1.08)})
+        world = person(pts)
+        tele = Teleop()
+        tele.calib = None
+        out = tele.update(world, world, 0.0)
+        for side in "LR":
+            self.assertEqual(len(out[side]), 7)
+            for v in out[side][4:]:
+                self.assertAlmostEqual(v, 0.0, delta=0.1)
+        tele.wrists = False
+        self.assertEqual(len(tele.update(world, world, 0.03)["L"]), 4)
+
     def test_robot_wrist_lands_on_the_target(self):
         rnd = random.Random(3)
         for _ in range(200):

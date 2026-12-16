@@ -30,7 +30,10 @@ G1 arm joint chain (read from the robot model):
     shoulder roll   about x       (left arm: + = out, right arm: - = out)
     shoulder yaw    about z       (twists the upper arm)
     elbow           about y       (+pi/2 = straight, 0 = bent 90 deg)
-Wrists are not measured (a webcam can't see how they turn) and stay at 0.
+    wrist roll / pitch / yaw  about x / y / z of the forearm (x along it)
+Wrists: from the pose model's rough hand points (index and little finger
+knuckles), which way your hand points and your palm faces. Rough, but better
+than stiff wrists; w in camera.py switches them off (then they stay at rest).
 
 Calibration (press c in teleop mode, 3 poses, saved in teleop_calibration.json):
 a webcam measures arm angles a bit wrong, differently for every person and
@@ -44,7 +47,7 @@ import math
 import os
 
 from .landmarks import (VIS_MIN, NOSE, L_SHOULDER, R_SHOULDER, L_ELBOW, R_ELBOW,
-                        L_WRIST, R_WRIST, L_HIP, R_HIP)
+                        L_WRIST, R_WRIST, L_HIP, R_HIP, L_PINKY, R_PINKY, L_INDEX, R_INDEX)
 from .vectors import sub, dot, cross, unit, rot_x, rot_y, rot_z, clamp, angle_diff
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder
@@ -55,6 +58,9 @@ LIMITS = {  # (low, high) for pitch, roll, yaw, elbow, from the G1 model
     "L": [(-3.09, 2.67), (-1.59, 2.25), (-2.62, 2.62), (-1.05, 2.09)],
     "R": [(-3.09, 2.67), (-2.25, 1.59), (-2.62, 2.62), (-1.05, 2.09)],
 }
+WRIST_LIMITS = [(-1.97, 1.97), (-1.61, 1.61), (-1.61, 1.61)]  # roll, pitch, yaw
+PALM_SIGN = 1.0     # -1 if the robot's palms come out facing the wrong way
+
 VIS_GOOD = 0.9      # keypoints seen at least this surely are fully trusted; less
                     #   sure ones (e.g. half hidden) move the arm less, down to VIS_MIN
 LEAD_SEC = 0.05     # the angles are sent this far ahead (from their speed): makes up
@@ -83,7 +89,7 @@ STRAIGHT_HOLD = 0.35  # arm almost straight: yaw (twist) can't be measured, held
 def arm_directions(side, angles):
     """Forward kinematics: which way the robot's upper arm and forearm point
     for these (pitch, roll, yaw, elbow) angles. Used to check the maths."""
-    p, r, y, e = angles
+    p, r, y, e = angles[:4]
     a = TILT[side]
 
     def chain(v):  # elbow -> yaw -> roll -> tilted pitch, applied to a local vector
@@ -169,13 +175,48 @@ def swivel_dir(hand, elbow_hint, prev):
 
 
 def limit(side, angles):
-    return [clamp(v, lo, hi) for v, (lo, hi) in zip(angles, LIMITS[side])]
+    """Clamp 4 arm angles, or 7 with the wrists, to the joint limits."""
+    return [clamp(v, lo, hi) for v, (lo, hi) in zip(angles, LIMITS[side] + WRIST_LIMITS)]
 
 
 def mirror(angles):
-    """The same arm pose for the other side: roll and yaw change sign."""
-    p, r, y, e = angles
-    return [p, -r, -y, e]
+    """The same arm pose for the other side: rolls and yaws change sign."""
+    p, r, y, e = angles[:4]
+    out = [p, -r, -y, e]
+    if len(angles) == 7:
+        wr, wp, wy = angles[4:]
+        out += [-wr, wp, -wy]
+    return out
+
+
+def to_forearm(side, angles, v):
+    """A body-frame direction, seen from the robot's forearm (x along it)."""
+    p, r, y, e = angles[:4]
+    a = TILT[side]
+    v = rot_x(v, -a)
+    v = rot_y(v, -p)
+    v = rot_x(v, -(r - a))
+    v = rot_z(v, -y)
+    return rot_y(v, -e)
+
+
+def wrist_angles(side, arm, hand, palm):
+    """Wrist roll, pitch, yaw that make the robot's hand point along `hand`
+    with its palm facing `palm` (body frame), for arm angles `arm`."""
+    x = unit(to_forearm(side, arm, hand))
+    n = to_forearm(side, arm, palm)
+    # The hand's y axis: away from the palm on the left hand, towards it on the right.
+    yv = tuple((-1.0 if side == "L" else 1.0) * PALM_SIGN * c for c in n)
+    yv = sub(yv, tuple(dot(yv, x) * c for c in x))
+    if dot(yv, yv) < 1e-6:
+        return None  # palm along the hand: no sense
+    yv = unit(yv)
+    z = cross(x, yv)
+    # rotation = Rx(roll) Ry(pitch) Rz(yaw); its columns are x, y, z
+    pitch = math.asin(clamp(z[0], -1.0, 1.0))
+    yaw = math.atan2(-yv[0], x[0])
+    roll = math.atan2(-z[1], z[2])
+    return [roll, pitch, yaw]
 
 
 # --- from MediaPipe to angles ---------------------------------------------------
@@ -211,6 +252,7 @@ class Teleop:
         self.hand_mode = hand_mode      # True: copy where your hand is, not your arm's shape
         self.bones = {}                 # learned lengths (m): (side, "upper"/"fore") -> length
         self.swivel = {"L": None, "R": None}  # hand mode: where the elbow points
+        self.wrists = True              # move the wrists too (else they stay at rest)
         self.smoothed = {"L": None, "R": None}  # measured angles, before calibration
         self.speed = {"L": None, "R": None}     # their smoothed speed, rad/s
         self.last_t = None
@@ -233,14 +275,16 @@ class Teleop:
         for side, (sh, el, wr) in (("L", (L_SHOULDER, L_ELBOW, L_WRIST)),
                                    ("R", (R_SHOULDER, R_ELBOW, R_WRIST))):
             if vis[el] >= VIS_MIN and vis[wr] >= VIS_MIN:
-                self._fix_depth(side, pts, sh, el, wr, dt)
+                hand_pts = (L_PINKY, L_INDEX) if side == "L" else (R_PINKY, R_INDEX)
+                self._fix_depth(side, pts, sh, el, wr, hand_pts, dt)
         frame = body_frame(pts, vis)
 
         def to_body(v):
             return tuple(dot(v, axis) for axis in frame)
 
-        for side, (sh, el, wr) in (("L", (L_SHOULDER, L_ELBOW, L_WRIST)),
-                                   ("R", (R_SHOULDER, R_ELBOW, R_WRIST))):
+        for side, (sh, el, wr, pk, ix) in (
+                ("L", (L_SHOULDER, L_ELBOW, L_WRIST, L_PINKY, L_INDEX)),
+                ("R", (R_SHOULDER, R_ELBOW, R_WRIST, R_PINKY, R_INDEX))):
             if vis[el] < VIS_MIN or vis[wr] < VIS_MIN:
                 self.smoothed[side] = None
                 continue
@@ -250,8 +294,18 @@ class Teleop:
                 upper, fore = self._hand_mode(side, pts, to_body, (sh, el, wr), upper, dt)
             prev = self.smoothed[side]
             raw = limit(side, solve_angles(side, upper, fore, prev))
+            wrist = None
+            if min(vis[pk], vis[ix]) >= VIS_MIN:
+                knuckles = tuple((a + b) / 2 for a, b in zip(pts[pk], pts[ix]))
+                hand = to_body(sub(knuckles, pts[wr]))
+                to_ix, to_pk = to_body(sub(pts[ix], pts[wr])), to_body(sub(pts[pk], pts[wr]))
+                palm = cross(to_pk, to_ix) if side == "L" else cross(to_ix, to_pk)
+                wrist = wrist_angles(side, raw, hand, palm)
+            if wrist is None:  # hand not seen: wrists stay as they were
+                wrist = prev[4:] if prev is not None else [0.0, 0.0, 0.0]
+            raw = limit(side, raw + wrist)
             if prev is None:
-                new, self.speed[side] = raw, [0.0] * 4
+                new, self.speed[side] = raw, [0.0] * 7
             else:
                 # less sure keypoints move the arm less (a half hidden arm holds still)
                 sure = clamp((min(vis[el], vis[wr]) - VIS_MIN) / (VIS_GOOD - VIS_MIN), 0.0, 1.0)
@@ -260,7 +314,8 @@ class Teleop:
             self.smoothed[side] = new
             ahead = [q + LEAD_SEC * v for q, v in zip(new, self.speed[side])]
             calib = None if self.hand_mode else self.calib
-            out[side] = limit(side, apply_calibration(calib, side, ahead))
+            angles = limit(side, apply_calibration(calib, side, ahead))
+            out[side] = angles if self.wrists else angles[:4]
 
         if self.mirror_arms:
             left = out["R"] and limit("L", mirror(out["R"]))
@@ -268,8 +323,9 @@ class Teleop:
             out = {"L": left, "R": right}
         return out
 
-    def _fix_depth(self, side, pts, sh, el, wr, dt):
-        """Correct the elbow's and wrist's depth (in place) from the arm lengths."""
+    def _fix_depth(self, side, pts, sh, el, wr, hand_pts, dt):
+        """Correct the elbow's and wrist's depth (in place) from the arm lengths;
+        the hand points move along with the wrist."""
         for part, a, b in (("upper", sh, el), ("fore", el, wr)):
             seen = math.dist(pts[a], pts[b])
             self.bones[side, part] = learn_length(self.bones.get((side, part)), seen, dt)
@@ -277,7 +333,10 @@ class Teleop:
         pts[el] = depth_from_length(pts[sh], pts[el], self.bones[side, "upper"])
         # the wrist moves with the corrected elbow, then gets its own depth
         wrist = tuple(w + n - o for w, n, o in zip(pts[wr], pts[el], old_elbow))
+        old_wrist = pts[wr]
         pts[wr] = depth_from_length(pts[el], wrist, self.bones[side, "fore"])
+        for i in hand_pts:
+            pts[i] = tuple(h + n - o for h, n, o in zip(pts[i], pts[wr], old_wrist))
 
     def _hand_mode(self, side, pts, to_body, joints, upper_h, dt):
         """Hand mode: robot arm directions that put its hand where yours is."""
@@ -335,7 +394,8 @@ def one_euro(prev, speed, raw, dt):
 def apply_calibration(calib, side, angles):
     if calib is None:
         return list(angles)
-    return [s * v + o for v, (s, o) in zip(angles, calib[side])]
+    angles = list(angles)
+    return [s * v + o for v, (s, o) in zip(angles, calib[side])] + angles[4:]
 
 
 def load_calibration():
