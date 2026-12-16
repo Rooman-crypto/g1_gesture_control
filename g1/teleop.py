@@ -74,8 +74,8 @@ DEPTH_MARGIN = 0.06       # an arm part looking at least 94% of its length acros
 
 # Smoothing adapts to how fast you move (a "One Euro" filter): a still arm is
 # filtered hard (no jitter), a fast one hardly at all (no lag).
-STILL_HZ = 1.0       # smoothing of a still arm: lower = steadier, more lag
-SPEED_GAIN = 1.0     # how quickly smoothing fades as the arm speeds up (per rad/s)
+STILL_HZ = 0.8       # smoothing of a still arm: lower = steadier, more lag
+SPEED_GAIN = 0.5     # how quickly smoothing fades as the arm speeds up (per rad/s)
 SPEED_HZ = 1.0       # smoothing of the speed estimate itself
 SIDEWAYS_HOLD = 0.3  # arm almost straight out sideways: pitch can't be measured,
                      #   so it is held (fully when the arm is exactly sideways)
