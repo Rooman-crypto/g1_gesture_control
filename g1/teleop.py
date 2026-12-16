@@ -66,6 +66,10 @@ ROBOT_SHOULDER_Y = 0.138  # shoulder joints from the middle of the chest, sidewa
 BONE_GROW_SEC = 3.0       # a learned arm part length grows to a longer measurement this fast
 BONE_FORGET = 0.02        # ... and shrinks by this much per second (a new person in view)
 DEPTH_SIGN_M = 0.02       # MediaPipe depth differences below this: unsure if towards or away
+DEPTH_KEEP_M = 0.05       # an arm part reaching this far towards / away from the camera
+                          #   keeps that direction ...
+DEPTH_SURE_M = 0.10       # ... unless MediaPipe says the other way by at least this much
+                          #   (its unsure flips made the forearm jump towards <-> away)
 BODY_HZ = 1.0             # your chest's direction is smoothed this much: it turns slowly,
                           #   but its depth noise made both arms twitch
 DEPTH_MARGIN = 0.06       # an arm part looking at least 94% of its length across the
@@ -213,6 +217,7 @@ class Teleop:
         self.mirror_arms = mirror_arms  # True: your left arm moves the robot's right arm
         self.hand_mode = hand_mode      # True: copy where your hand is, not your arm's shape
         self.bones = {}                 # learned lengths (m): (side, "upper"/"fore") -> length
+        self.reach = {}                 # last depth of each arm part (m), + = away from camera
         self.frame = None               # your chest's axes, smoothed
         self.swivel = {"L": None, "R": None}  # hand mode: where the elbow points
         self.smoothed = {"L": None, "R": None}  # measured angles, before calibration
@@ -299,10 +304,14 @@ class Teleop:
             seen = math.hypot(pts[b][0] - pts[a][0], pts[b][1] - pts[a][1])  # across the picture
             self.bones[side, part] = learn_length(known, seen, dt)
         old_elbow = pts[el]
-        pts[el] = depth_from_length(pts[sh], pts[el], self.bones[side, "upper"])
+        pts[el] = depth_from_length(pts[sh], pts[el], self.bones[side, "upper"],
+                                    self.reach.get((side, "upper")))
+        self.reach[side, "upper"] = pts[el][2] - pts[sh][2]
         # the wrist moves with the corrected elbow, then gets its own depth
         wrist = tuple(w + n - o for w, n, o in zip(pts[wr], pts[el], old_elbow))
-        pts[wr] = depth_from_length(pts[el], wrist, self.bones[side, "fore"])
+        pts[wr] = depth_from_length(pts[el], wrist, self.bones[side, "fore"],
+                                    self.reach.get((side, "fore")))
+        self.reach[side, "fore"] = pts[wr][2] - pts[el][2]
 
     def _hand_mode(self, side, pts, to_body, joints, upper_h, dt):
         """Hand mode: robot arm directions that put its hand where yours is."""
@@ -328,16 +337,23 @@ def learn_length(known, seen, dt):
     return known * (1.0 - BONE_FORGET * dt)
 
 
-def depth_from_length(a, b, length):
+def depth_from_length(a, b, length, before=None):
     """Point b, with its depth (MediaPipe z) set so that it is `length` from a.
     How far it reaches across the picture (x, y) is trusted; towards or away
     comes from MediaPipe's own guess, softly when that guess is close to 0.
     An arm part looking (almost) full length across the picture gets no depth:
-    MediaPipe's depth noise would bend a straight arm."""
+    MediaPipe's depth noise would bend a straight arm.
+    before: this part's depth last frame. A part clearly reaching towards (or
+    away from) the camera keeps doing so unless MediaPipe is sure it doesn't;
+    a real change passes through flat to the camera anyway."""
     dx, dy, dz = sub(b, a)
     sure = length * (1.0 - DEPTH_MARGIN)
     reach = math.sqrt(max(0.0, sure * sure - dx * dx - dy * dy))
-    return (b[0], b[1], a[2] + reach * math.tanh(dz / DEPTH_SIGN_M))
+    way = math.tanh(dz / DEPTH_SIGN_M)
+    if before is not None and abs(before) > DEPTH_KEEP_M and reach > DEPTH_KEEP_M:
+        flipped = dz * before < 0 and abs(dz) >= DEPTH_SURE_M  # MediaPipe sure: other way
+        way = math.copysign(1.0, dz if flipped else before)
+    return (b[0], b[1], a[2] + reach * way)
 
 
 def smoothing_step(hz, dt):

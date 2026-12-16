@@ -149,6 +149,34 @@ class HandModeTest(unittest.TestCase):
                 pitches.append(out["L"][0])
         self.assertLess(max(pitches) - min(pitches), math.radians(6))
 
+    def test_forearm_towards_the_camera_does_not_flip(self):
+        # Elbow bent, forearm pointing towards the camera and down. MediaPipe's
+        # depth guess for the forearm is small and noisy, sometimes the wrong
+        # way: the elbow must not jump between "towards" and "away".
+        rnd = random.Random(4)
+        side_out = dict(BODY)
+        side_out.update({L_ELBOW: (0.0, 0.48, 1.4), R_ELBOW: (0.0, -0.48, 1.4),
+                         L_WRIST: (0.0, 0.763, 1.4), R_WRIST: (0.0, -0.763, 1.4)})
+        tele = Teleop()
+        tele.calib = None
+        t = 0.0
+        for _ in range(300):
+            world = person(side_out)
+            tele.update(world, world, t)
+            t += 1 / 30
+        elbows = []
+        for k in range(90):
+            pts = dict(BODY)
+            pts.update({L_ELBOW: (0.0, 0.18, 1.1), R_ELBOW: (0.0, -0.18, 1.1)})
+            fwd = 0.2 * 0.25 + rnd.gauss(0, 0.04)  # depth guessed at 25%, noisy
+            pts.update({L_WRIST: (fwd, 0.18, 0.9), R_WRIST: (fwd, -0.18, 0.9)})
+            world = person(pts)
+            out = tele.update(world, world, t)
+            t += 1 / 30
+            if k > 10:
+                elbows.append(out["L"][3])
+        self.assertLess(max(elbows) - min(elbows), math.radians(12))
+
     def test_shape_mode_is_unchanged_by_the_flag(self):
         pts = dict(BODY)
         pts.update({L_ELBOW: (0.0, 0.2, 1.1), R_ELBOW: (0.0, -0.2, 1.1),
