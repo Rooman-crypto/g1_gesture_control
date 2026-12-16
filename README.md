@@ -29,8 +29,7 @@ python hands.py                    # hand signs instead (table below)
 ```
 
 Keys in the camera window: `c` calibrate, `x` delete the teleop calibration,
-`h` teleop: switch between arm shape and hand mode, `w` teleop: wrists on/off,
-`f` fullscreen, `q` quit.
+`h` teleop: switch between arm shape and hand mode, `f` fullscreen, `q` quit.
 
 | Id  | Gesture       | Show the camera                                    |
 | --: | ------------- | -------------------------------------------------- |
