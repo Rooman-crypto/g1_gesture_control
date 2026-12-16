@@ -10,7 +10,7 @@ The rule (checked on the real logs: it fires only on the stalls in them):
 one joint of an arm is more than STALL_ERR from where it's commanded, pushes
 more than STALL_TAU and doesn't move, for STALL_SEC. Then that arm's
 stiffness (kp) goes down to SOFT_GAIN of normal. It gets stiff again,
-slowly, when it is close to its command again for FREE_SEC (in teleop: move
+slowly, when every joint is within FREE_ERR of its command for FREE_SEC (in teleop: move
 your arm to where the robot's arm is), or with "stiffen" on the dashboard.
 Only the arms we command are watched (not during Unitree's own actions).
 """
@@ -26,8 +26,10 @@ STALL_SEC = 2.0     # ... this long = stuck
 SOFT_GAIN = 0.1     # a stuck arm keeps this much of its stiffness
 SOFTEN_SEC = 0.3    # how fast it gets soft ...
 STIFFEN_SEC = 2.0   # ... and stiff again
-FREE_ERR = 0.1      # rad: every joint this close to its command ...
-FREE_SEC = 0.5      # ... this long = free again
+FREE_ERR = 0.2      # rad (11°): every joint this close to its command ...
+FREE_SEC = 0.5      # ... this long = free again. Not tighter: a soft arm sags under
+                    # gravity (a real one hung 9° off, so 0.1 rad kept it soft for good);
+                    # a still-blocked arm stays over STALL_ERR, so it stays soft
 
 ARMS = {"L": range(15, 22), "R": range(22, 29)}
 SIDE_NAME = {"L": "left arm", "R": "right arm"}
