@@ -29,9 +29,8 @@ python hands.py                    # hand signs instead (table below)
 
 Keys in the camera window: `c` calibrate, `x` delete the teleop calibration, `f` fullscreen, `q` quit.
 
-In `camera.py` gesture mode, clap by holding both thumbs up; use a peace sign
-with the left, right, or both hands for the corresponding kiss gesture.
-The separate hand-sign mode maps a thumbs-up to a wave and peace signs to kisses.
+`camera.py` reads only your body pose. Clap and the kisses have no body pose:
+use hand signs (`hands.py`) or the dashboard buttons for those.
 
 | Id  | Gesture       | Show the camera                                    |
 | --: | ------------- | -------------------------------------------------- |
@@ -40,17 +39,17 @@ The separate hand-sign mode maps a thumbs-up to a wave and peace signs to kisses
 |   2 | high five     | one hand beside your face, still                   |
 |   3 | hug           | both arms open wide at chest height                |
 |   4 | high wave     | wave your right hand above your head               |
-|   5 | clap          | thumbs-up sign with both hands                     |
+|   5 | clap          | – (hand signs or the dashboard)                    |
 |   6 | face wave     | one hand at face height, waving                    |
-|   7 | left kiss     | peace sign with your left hand                     |
+|   7 | left kiss     | – (hand signs or the dashboard)                    |
 |   8 | heart         | both arms over your head, hands touching           |
 |   9 | right heart   | right hand on your chest                           |
 |  10 | hands up      | both hands above your head, apart                  |
 |  11 | x-ray         | forearms crossed in front of your chest            |
 |  12 | right hand up | right hand above your head, still                  |
 |  13 | reject        | one hand in front of your chest, wagging           |
-|  14 | right kiss    | peace sign with your right hand                    |
-|  15 | two-hand kiss | peace signs with both hands                        |
+|  14 | right kiss    | – (hand signs or the dashboard)                    |
+|  15 | two-hand kiss | – (hand signs or the dashboard)                    |
 
 ## Hand signs (`hands.py`)
 

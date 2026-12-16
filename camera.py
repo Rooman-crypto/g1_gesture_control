@@ -1,6 +1,6 @@
 """
 camera.py - the webcam side of g1_gesture_control (Windows or Linux).
-Webcam -> MediaPipe Pose and Hands -> a gesture, or your arm angles, sent over
+Webcam -> MediaPipe Pose -> a gesture, or your arm angles, sent over
 the network to player.py.
 
     python camera.py           gestures: show a gesture, the robot does it
@@ -26,7 +26,6 @@ from g1.calibration import calib, Calibrator, CALIB_PATH
 from g1.detector import GestureDetector, measure, SEND_EVERY
 from g1.discovery import PlayerAddress
 from g1.gestures import GESTURES, TELEOP_PREFIX, DEFAULT_PORT
-from g1.hands import HandFinder, classify_single_frame_pose, get_handedness
 from g1.landmarks import VIS_MIN, R_WRIST, L_WRIST
 from g1.teleop import Teleop, CALIB_PATH as TELEOP_CALIB_PATH
 from g1.teleop_calibration import TeleopCalibrator, describe
@@ -113,7 +112,6 @@ def main():
     fullscreen = False
 
     finder = PoseFinder(args.model)
-    hand_finder = None if teleop_mode else HandFinder()
     detector = GestureDetector()
     camera = LatestFrame(cap)
     calibrator = None
@@ -127,21 +125,13 @@ def main():
             break
 
         lm, world, now = finder.find(frame)
-        hand_signs = {}
-        if hand_finder is not None:
-            hand_result, _ = hand_finder.find(cv2.flip(frame, 1))
-            for i, hand_lm in enumerate(hand_result.hand_landmarks or []):
-                sign = classify_single_frame_pose(hand_lm)
-                if sign:
-                    side = get_handedness(hand_result, i)
-                    hand_signs[side] = sign
 
         f = None
         if lm is not None:
             h, w = frame.shape[:2]
             f = measure(lm, world, w, h)
             draw_body(frame, lm)
-        stable, raw = detector.update(f, now, hand_signs)
+        stable, raw = detector.update(f, now)
         address, player_text = player.get()
 
         calib_text = None
@@ -180,8 +170,7 @@ def main():
                 last_sent, last_sent_label = now, stable
             top_text = calib_text or stable
             status = calib.source
-            extra = [f"hand signs: L {hand_signs.get('Left', '-')} | "
-                     f"R {hand_signs.get('Right', '-')}"]
+            extra = []
 
         # camera fps = what the webcam delivers, processed = what we keep up with.
         hint = "  (slow: try --model lite)" if finder.detect_ms > 25 and args.model != "lite" else ""
@@ -215,8 +204,6 @@ def main():
     camera.stop()
     time.sleep(0.1)  # let the reading thread finish before closing the camera
     finder.close()
-    if hand_finder is not None:
-        hand_finder.close()
     cap.release()
     cv2.destroyAllWindows()
 

@@ -166,12 +166,12 @@ class GestureDetector:
         self.votes = deque()  # (time, raw label) of the last VOTE_SEC
         self.stable = "none"
 
-    def update(self, f, t, hand_signs=None):
+    def update(self, f, t):
         """f = output of measure() (or None). Returns (stable, raw) labels."""
         if f is None:
             for hst in self.hist.values():
                 hst.clear()
-            raw = self.classify(None, hand_signs)
+            raw = self.classify(None)
         else:
             for side in ("R", "L"):
                 if f[side].visible:
@@ -180,7 +180,7 @@ class GestureDetector:
                 else:
                     self.hist[side].clear()
                     self.hist[side + "_up"].clear()
-            raw = self.classify(f, hand_signs)
+            raw = self.classify(f)
 
         # Smoothing: report a label once it wins VOTE_SHARE of the last VOTE_SEC.
         # One wrong frame in between no longer resets anything.
@@ -205,18 +205,7 @@ class GestureDetector:
         recent = h.values(STILL_SEC)
         return max(recent) - min(recent) < STILL_RANGE
 
-    def classify(self, f, hand_signs=None):
-        hand_signs = hand_signs or {}
-        left_sign = hand_signs.get("Left")
-        right_sign = hand_signs.get("Right")
-        if left_sign == "peace_sign" and right_sign == "peace_sign":
-            return "two-hand kiss"
-        if left_sign == "peace_sign":
-            return "left kiss"
-        if right_sign == "peace_sign":
-            return "right kiss"
-        if left_sign == "thumbs_up" and right_sign == "thumbs_up":
-            return "clap"
+    def classify(self, f):
         if f is None:
             return "no person"
 

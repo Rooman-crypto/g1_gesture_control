@@ -76,18 +76,6 @@ class GestureMappingTests(unittest.TestCase):
         self.assertEqual(classify_single_frame_pose(thumb_up_landmarks()), "thumbs_up")
         self.assertEqual(classify_single_frame_pose(peace_sign_landmarks()), "peace_sign")
 
-    def test_two_thumbs_up_triggers_clap_without_body_pose(self):
-        detector = GestureDetector()
-        signs = {"Left": "thumbs_up", "Right": "thumbs_up"}
-        self.assertEqual(detector.classify(None, signs), "clap")
-
-    def test_peace_signs_select_left_right_or_two_hand_kiss(self):
-        detector = GestureDetector()
-        self.assertEqual(detector.classify(None, {"Left": "peace_sign"}), "left kiss")
-        self.assertEqual(detector.classify(None, {"Right": "peace_sign"}), "right kiss")
-        both = {"Left": "peace_sign", "Right": "peace_sign"}
-        self.assertEqual(detector.classify(None, both), "two-hand kiss")
-
     def test_only_right_arm_waving_above_head_triggers_high_wave(self):
         detector = GestureDetector()
         with patch.object(detector, "waving", return_value=True), \
