@@ -12,10 +12,9 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
 from .dashboard import Dashboard
-from .events import event
 from .inputs import start_inputs
 from .monitor import Monitor
-from .sim_poses import SIM_GESTURES, REST_POSE
+from .sim_poses import REST_POSE
 from .teleop_follower import TeleopFollower, TELEOP_SPEED
 
 NUM_MOTORS = 29
@@ -41,48 +40,34 @@ def smooth(t):
     return 0.5 - 0.5 * math.cos(math.pi * t)
 
 
-class GesturePlayer:
-    """Turns a list of keyframes into arm joint targets over time.
-    New gestures are ignored while one is playing."""
+class ArmMover:
+    """Moves the arms smoothly to a pose: at the start (to rest) and when teleop
+    is stopped (too hot, paused)."""
 
     def __init__(self, start_pose):
-        self.available = list(SIM_GESTURES)
         self.lock = threading.Lock()
         self.pose = list(start_pose)  # current arm target (14 values)
-        self.keys = [(START_SECONDS, REST_POSE)]
+        self.target = list(REST_POSE)
         self.from_pose = list(start_pose)
-        self.key_start = None
-        self.name = "startup"
-        self.clock = 0.0       # gesture time: like real time, but a stall
+        self.seconds = START_SECONDS
+        self.start = None
+        self.name = "startup"  # what the move is for, or None when there is none
+        self.clock = 0.0       # move time: like real time, but a stall
         self.last_now = None   # (a late tick) can't make the arms jump
 
     def busy(self):
         with self.lock:
-            return bool(self.keys)
-
-    def play(self, name):
-        """Start a gesture. Returns a message saying what happened."""
-        with self.lock:
-            if self.keys:
-                return f"busy with '{self.name}', ignored '{name}'"
-            if name not in SIM_GESTURES:
-                return f"'{name}' is not available in the sim (yet)"
-            self.keys = list(SIM_GESTURES[name])
-            self.from_pose = list(self.pose)
-            self.key_start = None
-            self.name = name
-            return f"playing '{name}'"
+            return self.name is not None
 
     def go_to(self, pose, seconds, name):
-        """Move to a pose now, whatever was playing."""
+        """Move to a pose now, whatever was moving."""
         with self.lock:
-            self.keys = [(seconds, list(pose))]
+            self.target, self.seconds, self.name = list(pose), seconds, name
             self.from_pose = list(self.pose)
-            self.key_start = None
-            self.name = name
+            self.start = None
 
     def take_over(self, pose):
-        """Teleop has the arms: start the next gesture from where they are."""
+        """Teleop has the arms: the next move starts from where they are."""
         with self.lock:
             self.pose = list(pose)
 
@@ -92,53 +77,44 @@ class GesturePlayer:
             if self.last_now is not None:
                 self.clock += min(now - self.last_now, 2 * CONTROL_DT)
             self.last_now = now
-            now = self.clock
-            if not self.keys:
+            if self.name is None:
                 return self.pose
-            if self.key_start is None:
-                self.key_start = now
-            seconds, target = self.keys[0]
-            t = min((now - self.key_start) / seconds, 1.0)
+            if self.start is None:
+                self.start = self.clock
+            t = min((self.clock - self.start) / self.seconds, 1.0)
             s = smooth(t)
-            self.pose = [a + (b - a) * s for a, b in zip(self.from_pose, target)]
-            if t >= 1.0:  # this keyframe is done, go to the next one
-                self.keys.pop(0)
-                self.from_pose = list(target)
-                self.key_start = now
-                if not self.keys:
-                    event(f"done: '{self.name}'")
+            self.pose = [a + (b - a) * s for a, b in zip(self.from_pose, self.target)]
+            if t >= 1.0:
+                self.name = None
             return self.pose
 
+
 class SimArms:
-    """The arms of the sim (and of the hanging robot): gesture keyframes, or
-    your arms while arm angles arrive (camera.py teleop, or the dashboard).
-    A gesture can be played during teleop: it takes the arms, and when it is
-    done they go smoothly back to following you."""
+    """The arms of the sim (and of the hanging robot): your arms while arm angles
+    arrive (camera.py teleop, or the dashboard), otherwise at rest. Teleop
+    only: Unitree's premade gestures play only on the standing robot."""
 
     def __init__(self, start_pose, speed=TELEOP_SPEED):
-        self.gestures = GesturePlayer(start_pose)
+        self.mover = ArmMover(start_pose)
         self.teleop = TeleopFollower(start_pose, CONTROL_DT, speed)
-        self.available = self.gestures.available
+        self.available = []  # no gestures here
         self.follower = self.teleop
         self.blocked = False  # teleop not allowed now (motors too hot, or paused)
         self.paused = False   # teleop paused (dashboard)
 
     def busy(self):
-        return self.gestures.busy()
+        return self.mover.busy()
 
     def play(self, name):
-        message = self.gestures.play(name)
-        if self.teleop.engaged and message.startswith("playing"):
-            message += " - then teleop again"
-        return message
+        return f"teleop only here: gestures play only on the standing robot (ignored '{name}')"
 
     def on_teleop(self, text):
         self.teleop.on_message(text)
 
     def mode_text(self):
         """What the arms do now, for the log."""
-        if self.gestures.busy():
-            return f"gesture:{self.gestures.name}"
+        if self.mover.busy():
+            return f"move:{self.mover.name}"
         return "teleop" if self.teleop.engaged and not self.blocked else "idle"
 
     def step(self, now, block=None):
@@ -148,13 +124,13 @@ class SimArms:
             self.blocked = False
         elif not self.blocked:
             self.blocked = True
-            if self.teleop.engaged and not self.gestures.busy():
-                self.gestures.go_to(REST_POSE, 3.0, f"rest ({block})")
-        if self.teleop.engaged and not self.blocked and not self.gestures.busy():
+            if self.teleop.engaged:
+                self.mover.go_to(REST_POSE, 3.0, f"rest ({block})")
+        if self.teleop.engaged and not self.blocked and not self.mover.busy():
             pose = self.teleop.step(now)
-            self.gestures.take_over(pose)
+            self.mover.take_over(pose)
         else:
-            pose = self.gestures.step(now)
+            pose = self.mover.step(now)
             self.teleop.take_over(pose)
         return pose
 

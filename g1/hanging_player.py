@@ -3,7 +3,7 @@ controller is switched off and we command every motor on rt/lowcmd, like in
 the sim. Nothing can fall over, so it's the safe way to try teleop and the
 gestures on the real arms.
 
-The arms copy yours (camera.py teleop) and play the sim's gesture keyframes.
+Teleop only: the arms copy yours (camera.py teleop or the dashboard's sliders).
 The legs and waist are held where they hang. Stop: SELECT on the remote or
 Ctrl+C or "damping mode" on the dashboard - the robot switches to damping
 mode (all joints soft), which is harmless while it hangs.

@@ -9,9 +9,9 @@ python -m venv .venv
 
 # player computer: needs unitree_sdk2py
 python3 player.py                  # finds the sim or the real robot by itself
-python3 player.py --sim            # or say which
+python3 player.py --sim            # or say which (sim: teleop only)
 python3 player.py --robot eth0
-python3 player.py --robot eth0 --hanging   # robot hanging (feet off the ground)
+python3 player.py --robot eth0 --hanging   # robot hanging (feet off the ground), teleop only
                                    # stop: SELECT on the remote, Ctrl+C or the dashboard -> damping mode
 # the player prints a dashboard link (port 8080): open it in any browser
 #   (graphs, a robot figure, logs with zoom, events and notes, loop health,
@@ -20,7 +20,7 @@ python3 player.py --robot eth0 --hanging   # robot hanging (feet off the ground)
 python3 plot_log.py                # graphs of the newest log (needs matplotlib)
 
 # camera
-python camera.py                   # show a gesture, the robot does it
+python camera.py                   # show a gesture, the robot does it (standing robot)
 python camera.py teleop            # the robot copies your arms
 python camera.py --host 10.0.0.5   # only if the player isn't found by itself
 python camera.py --no-video        # don't show the camera window on the dashboard

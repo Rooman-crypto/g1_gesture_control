@@ -689,6 +689,7 @@ function pill(id, text, cls) {
 }
 function activityText(a) {
   if (a.startsWith("action:") || a.startsWith("gesture:")) return "playing " + a.split(":").slice(1).join(":");
+  if (a.startsWith("move:")) return "moving: " + a.slice(5);
   return { "teleop:in": "teleop (taking the arms)", "teleop:on": "teleop", "teleop:out": "teleop (giving the arms back)" }[a] || a;
 }
 function buildTable() {
@@ -831,7 +832,8 @@ async function control(c) {
 }
 function buildControls() {
   const box = $("gestures");
-  box.innerHTML = "";
+  box.innerHTML = info.gestures.length ? "" :
+    '<span class="note">Teleop only here: gestures (Unitree\'s premade moves) play only on the standing robot.</span>';
   for (const name of info.gestures) {
     if (name === "release arm") continue;
     const b = document.createElement("button");
