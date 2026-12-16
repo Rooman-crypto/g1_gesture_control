@@ -32,7 +32,8 @@
            grid-auto-flow: row dense; gap: 12px; padding: 12px 14px; }
   @media (max-width: 800px) { .panes { grid-template-columns: 1fr; } .pane { grid-column: 1 / -1 !important; } }
   .pane { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
-          padding: 12px; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+          padding: 12px; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column;
+          contain: strict; }  /* a change inside a pane doesn't make the browser lay out the whole page again */
   .pane.chartpane { padding: 6px 8px; overflow: hidden; }
   .pane-tools { position: absolute; top: 6px; right: 8px; display: flex; gap: 3px; z-index: 3;
                 opacity: 0; transition: opacity .15s; }
@@ -280,9 +281,10 @@ function fmt(v, step) {
 // marks: [{t, kind}] events: warnings and notes as vertical lines, the rest as ticks at the top
 const MARK_COLORS = { info: "rgba(160,170,190,0.7)", warn: "rgba(229,184,67,0.8)", note: "rgba(91,156,245,0.9)" };
 function drawChart(canvas, title, series, t0, t1, spans, marks) {
+  if (!onScreen(canvas)) { canvas.chart = null; return; }  // hidden or scrolled away: drawn when it comes back
   const dpr = window.devicePixelRatio || 1;
   const W = canvas.clientWidth, H = canvas.clientHeight;
-  if (!W || !H) { canvas.chart = null; return; }  // its pane is hidden
+  if (!W || !H) { canvas.chart = null; return; }
   if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   }
@@ -468,12 +470,20 @@ function valueAt(s, t) {
 function hoverTime() {
   return hover.cv && hover.cv.chart ? timeAt(hover.cv, hover.x) : null;
 }
+let overlayQueued = null;
+function overlaysSoon(tab) {  // the mouse moved: draw the crosshairs once per screen frame, not per mouse event
+  if (overlayQueued) return;
+  overlayQueued = tab;
+  requestAnimationFrame(() => { const t = overlayQueued; overlayQueued = null; drawOverlays(t); });
+}
 function drawOverlays(tab) {
   const t = hover.tab === tab ? hoverTime() : null;
   for (const cv of tabCharts(tab)) {
     const ov = cv.ov, ch = cv.chart, dpr = window.devicePixelRatio || 1;
-    if (ov.width !== cv.width || ov.height !== cv.height) { ov.width = cv.width; ov.height = cv.height; }
-    ov.style.width = cv.clientWidth + "px"; ov.style.height = cv.clientHeight + "px";
+    if (ov.width !== cv.width || ov.height !== cv.height) {
+      ov.width = cv.width; ov.height = cv.height;
+      ov.style.width = cv.width / dpr + "px"; ov.style.height = cv.height / dpr + "px";
+    }
     const c = ov.getContext("2d");
     c.setTransform(1, 0, 0, 1, 0, 0);  // clear in the canvas's own pixels: with the page zoomed
     c.clearRect(0, 0, ov.width, ov.height);  // out (dpr < 1) a scaled clear missed a strip
@@ -584,8 +594,9 @@ function tempColor(t) {
   return t >= warn - 10 ? "#c9d36a" : "#4cc38a";
 }
 function drawFigure(canvas, row) {
+  if (!onScreen(canvas)) return;
   const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
-  if (!W || !H) return;  // its pane is hidden
+  if (!W || !H) return;
   if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   }
@@ -647,7 +658,7 @@ function showTip(t) {
     html += `<div class="row"><span><i style="background:${s.color}"></i>${esc(s.label)}</span><span>${v.toFixed(1)}</span></div>`;
   }
   for (const m of ch.marks) if (Math.abs(m.t - t) <= near) html += `<div class="ev">${esc(m.text)}</div>`;
-  tip.innerHTML = html;
+  if (tip.html !== html) { tip.innerHTML = html; tip.html = html; }
   tip.hidden = false;
   const W = tip.offsetWidth, H = tip.offsetHeight;
   tip.style.left = Math.min(hover.cx + 14, innerWidth - W - 6) + "px";
@@ -667,9 +678,9 @@ function setupChart(cv) {
   cv.addEventListener("mousemove", e => {
     Object.assign(hover, { tab, cv, x: e.offsetX, cx: e.clientX, cy: e.clientY });
     if (drag) drag.b = timeAt(cv, e.offsetX);
-    if (cv.chart) drawOverlays(tab);
+    if (cv.chart) overlaysSoon(tab);
   });
-  cv.addEventListener("mouseleave", () => { hover.cv = null; drawOverlays(tab); });
+  cv.addEventListener("mouseleave", () => { hover.cv = null; overlaysSoon(tab); });
   if (tab !== "g-") return;  // zoom: logs only
   cv.addEventListener("mousedown", e => {
     if (!cv.chart) return;
@@ -737,7 +748,18 @@ function setupPanes(main) {
   try { saved = JSON.parse(localStorage.getItem("g1-layout-" + main.id)); } catch (e) { saved = null; }
   applyLayout(main, saved);
   new ResizeObserver(redrawSoon).observe(main);
-  panesOf(main).forEach(p => new ResizeObserver(redrawSoon).observe(p));
+  panesOf(main).forEach(p => { new ResizeObserver(redrawSoon).observe(p); visibility.observe(p); });
+}
+// which panes are on the screen: only those get drawn (graphs, figures, the camera stream)
+const visibility = new IntersectionObserver(entries => {
+  let shown = false;
+  for (const e of entries) { shown ||= e.isIntersecting && !e.target.onscreen; e.target.onscreen = e.isIntersecting; }
+  if (shown) redrawSoon();
+  if (lastState) showVideo(lastState);
+});
+function onScreen(el) {
+  const p = el.closest(".pane");
+  return !p || p.onscreen === true;
 }
 function dragOn(handle, move, begin, end) {  // pointer drag with the pointer captured
   handle.addEventListener("pointerdown", e => {
@@ -800,9 +822,7 @@ window.addEventListener("mouseup", e => {  // the end of a drag, wherever the mo
 
 // ---------- the header and the joint table ----------
 function pill(id, text, cls) {
-  const el = $(id);
-  el.textContent = text;
-  el.className = "pill" + (cls ? " " + cls : "") + (id === "kind" ? " kind " + (info ? info.kind : "") : "");
+  put($(id), text, "pill" + (cls ? " " + cls : "") + (id === "kind" ? " kind " + (info ? info.kind : "") : ""));
 }
 function activityText(a) {
   if (a.startsWith("action:") || a.startsWith("gesture:")) return "playing " + a.split(":").slice(1).join(":");
@@ -824,19 +844,21 @@ function buildTable() {
     }
   }
 }
+function put(cell, text, cls = "") {  // change a cell only if it changed: no work for the browser otherwise
+  text = String(text);
+  if (cell.textContent !== text) cell.textContent = text;
+  if (cell.className !== cls) cell.className = cls;
+}
 function fillTable(s) {
   for (let i = 0; i < 29; i++) {
     const cells = $("j" + i).cells;
     const name = info.joints[i].replace(/^[LR] /, "");
-    cells[0].textContent = s.err[i] ? name + " ⚠" : name;
-    cells[0].className = s.err[i] ? "bad" : "";
-    cells[1].textContent = (s.q[i] * DEG).toFixed(1);
+    put(cells[0], s.err[i] ? name + " ⚠" : name, s.err[i] ? "bad" : "");
+    put(cells[1], (s.q[i] * DEG).toFixed(1));
     const target = i >= 15 && s.cmd ? s.cmd[i - 15] : null;
-    cells[2].textContent = target == null ? "–" : (target * DEG).toFixed(1);
-    cells[2].className = target == null ? "dim" : "";
-    cells[3].textContent = s.tau[i].toFixed(1);
-    cells[4].textContent = s.temp[i];
-    cells[4].className = s.temp[i] >= info.temp_stop ? "bad" : s.temp[i] >= info.temp_warn ? "warn" : "";
+    put(cells[2], target == null ? "–" : (target * DEG).toFixed(1), target == null ? "dim" : "");
+    put(cells[3], s.tau[i].toFixed(1));
+    put(cells[4], s.temp[i], s.temp[i] >= info.temp_stop ? "bad" : s.temp[i] >= info.temp_warn ? "warn" : "");
   }
 }
 function fillEvents(ul, events, when) {  // newest first
@@ -875,11 +897,10 @@ function fillHealth(h) {
   const pg = pageRate.report;
   rows.push(["page", pg ? pg.rate : "…", pg ? pg.worst_ms : "…", "", `${pageRate.lastMs} ms wait`, pg && pg.worst_ms > 1000 ? "warn" : ""]);
   const body = $("health");
-  body.innerHTML = "";
-  for (const r of rows) {
-    const tr = body.insertRow();
-    r.slice(0, 5).forEach((v, k) => { const c = tr.insertCell(); c.textContent = v; if (k || r[5] === "dim") c.className = r[5]; });
-  }
+  while (body.rows.length > rows.length) body.deleteRow(-1);
+  while (body.rows.length < rows.length) { const tr = body.insertRow(); for (let k = 0; k < 5; k++) tr.insertCell(); }
+  rows.forEach((r, i) => r.slice(0, 5).forEach((v, k) =>
+    put(body.rows[i].cells[k], v ?? "", k || r[5] === "dim" ? r[5] : "")));
 }
 const pageRate = { start: performance.now(), count: 0, worst: 0, lastMs: 0, report: null };
 function pageTick(waitMs) {  // one answer from the player
@@ -894,9 +915,10 @@ function pageTick(waitMs) {  // one answer from the player
 let videoOn = false;
 function showVideo(st) {  // the camera window, while camera.py sends pictures
   const fresh = st.video_ago != null && st.video_ago < 2;
-  if (fresh && !videoOn) $("video").src = "camera.mjpg?" + Date.now();
-  if (!fresh && videoOn) $("video").removeAttribute("src");  // closes the stream
-  videoOn = fresh;
+  const want = fresh && onScreen($("video")) && !$("live").hidden;  // no stream for a hidden camera pane
+  if (want && !videoOn) $("video").src = "camera.mjpg?" + Date.now();
+  if (!want && videoOn) $("video").removeAttribute("src");  // closes the stream
+  videoOn = want;
   $("video").hidden = !fresh;
   $("novideo").hidden = fresh;
 }
@@ -1193,6 +1215,7 @@ function showTab(tab) {
   $("logs").hidden = tab !== "logs";
   $("tab-live").classList.toggle("on", tab === "live");
   $("tab-logs").classList.toggle("on", tab === "logs");
+  if (lastState) showVideo(lastState);
   if (tab === "logs") { loadLogs(); drawLog(); } else dirty = true;
 }
 $("tab-live").onclick = () => showTab("live");
