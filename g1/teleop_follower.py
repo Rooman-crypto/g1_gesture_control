@@ -10,9 +10,8 @@ from .sim_poses import REST_POSE
 from .teleop import LIMITS
 
 TELEOP_SPEED = 2.0    # rad/s: the fastest any arm joint may move (--speed changes it)
-FOLLOW_SEC = 0.1      # the arm covers ~63% of the remaining way in this time, so it
-                      #   slows down smoothly near the target instead of stopping hard
-                      #   (camera.py already smooths, adapting to how fast you move)
+FOLLOW_SEC = 0.03     # the arm covers ~63% of the remaining way to the replayed
+                      #   angles in this time (they already move smoothly, see step())
 MAX_DQ = 3.0          # rad/s: the most joint speed we ever send along with a target
 REST_SPEED = 0.8      # rad/s: speed when going back to rest
 LOST_SEC = 0.5        # no angles for an arm for this long = tracking lost -> it goes to rest;
@@ -34,6 +33,8 @@ class TeleopFollower:
         self.pose = list(start_pose)
         self.targets = {"L": None, "R": None}  # [pitch, roll, yaw, elbow] or None
         self.seen = {"L": 0.0, "R": 0.0}        # when each arm's angles last came
+        self.before = {"L": None, "R": None}    # (time, angles) of the message before that
+        self.msg_dt = 0.033                     # usual time between messages (averaged)
         self.last_msg = 0.0
         self.last_step = None
         self.tracking = {"L": False, "R": False}
@@ -54,8 +55,13 @@ class TeleopFollower:
                 targets[side] = [max(lo, min(hi, v)) for v, (lo, hi) in zip(t, LIMITS[side])]
         with self.lock:
             now = time.monotonic()
+            gap = now - self.last_msg
+            if 0.0 < gap < 0.2:
+                self.msg_dt += 0.1 * (max(gap, 0.005) - self.msg_dt)
             for side, t in targets.items():
                 if t is not None:  # an arm not tracked in this message keeps its last angles
+                    fresh = self.targets[side] is not None and now - self.seen[side] < LOST_SEC
+                    self.before[side] = (self.seen[side], self.targets[side]) if fresh else None
                     self.targets[side] = t
                     self.seen[side] = now
             self.last_msg = now
@@ -67,6 +73,20 @@ class TeleopFollower:
         """The angles this arm follows now, or None (not tracked for LOST_SEC)."""
         t = self.targets[side]
         return t if t is not None and now - self.seen[side] < LOST_SEC else None
+
+    def _replay(self, side, now):
+        """The angles to follow now: your motion replayed one message late,
+        moving smoothly from the previous message's angles to the latest over
+        the time between them, so the arm moves at the speed you moved."""
+        t = self._target(side, now)
+        if t is None or self.before[side] is None:
+            return t
+        t0, a = self.before[side]
+        t1 = self.seen[side]
+        if t1 <= t0 or len(a) != len(t):
+            return t
+        k = max(0.0, min(1.0, (now - self.msg_dt - t0) / (t1 - t0)))
+        return [x + k * (y - x) for x, y in zip(a, t)]
 
     def current_targets(self):
         """The angles we follow right now (for the log): {"L": [4] or None, "R": ...}."""
@@ -91,7 +111,7 @@ class TeleopFollower:
             mono = time.monotonic()
             fresh = mono - self.last_msg < LOST_SEC
             for side, offset in (("L", 0), ("R", 7)):
-                target = self._target(side, mono)
+                target = self._replay(side, mono)
                 tracking = target is not None
                 if tracking != self.tracking[side]:
                     self.tracking[side] = tracking
