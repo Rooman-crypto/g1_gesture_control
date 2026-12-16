@@ -86,8 +86,14 @@
   #logs { grid-template-columns: 300px minmax(0, 1fr); }
   @media (max-width: 1000px) { #logs { grid-template-columns: 1fr; } }
   #loglist { list-style: none; margin: 0; padding: 0; max-height: 45vh; overflow-y: auto; }
-  #video { width: 100%; display: block; border-radius: 6px; background: #000; }
+  .leftcol { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .toprow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 14px; }
+  @media (max-width: 700px) { .toprow { grid-template-columns: 1fr; } }
+  #video { width: 100%; max-height: 62vh; object-fit: contain; display: block; border-radius: 6px; background: #000; }
+  .novideo { aspect-ratio: 16 / 9; max-height: 40vh; display: grid; place-items: center; text-align: center;
+             padding: 12px; border-radius: 6px; background: #11151c; color: var(--dim); font-size: 13px; }
   canvas.figure { width: 100%; height: 320px; display: block; }
+  .toprow canvas.figure { height: 360px; }
   #figtime { float: right; text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
   #loglist li { padding: 7px 8px; border-radius: 7px; cursor: pointer; }
   #loglist li:hover { background: #1f2430; }
@@ -134,6 +140,19 @@
 </header>
 
 <main id="live">
+  <div class="leftcol">
+  <section class="toprow">
+    <div class="card">
+      <h2>Camera</h2>
+      <img id="video" alt="the camera window" hidden>
+      <div id="novideo" class="novideo">camera.py isn't sending pictures (or was started with --no-video).</div>
+    </div>
+    <div class="card">
+      <h2>Robot</h2>
+      <canvas id="fig-live" class="figure"></canvas>
+      <div class="note">Joint colour = temperature; dashed arms = what the player commands. Hover a graph to see that moment.</div>
+    </div>
+  </section>
   <section class="charts">
     <div class="card"><canvas id="c-left"></canvas></div>
     <div class="card"><canvas id="c-right"></canvas></div>
@@ -143,17 +162,8 @@
     <div class="card"><canvas id="c-temp"></canvas></div>
     <div class="card wide"><div class="selbar"></div><canvas id="c-sel"></canvas></div>
   </section>
+  </div>
   <section class="side">
-    <div class="card">
-      <h2>Camera</h2>
-      <img id="video" alt="the camera window" hidden>
-      <div id="novideo" class="note">camera.py isn't sending pictures (or was started with --no-video).</div>
-    </div>
-    <div class="card">
-      <h2>Robot</h2>
-      <canvas id="fig-live" class="figure"></canvas>
-      <div class="note">Joint colour = temperature; dashed arms = what the player commands. Hover a graph to see that moment.</div>
-    </div>
     <div class="card">
       <h2>Controls</h2>
       <button id="damp" class="btn danger" hidden>DAMPING MODE (stop)</button>
