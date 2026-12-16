@@ -20,6 +20,7 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
 from .events import event
+from .battery import Battery
 from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
@@ -73,6 +74,7 @@ def run_hanging(args):
 
     state = {}
     monitor = Monitor("hanging", log=not args.no_log, loop_dt=CONTROL_DT)
+    Battery(monitor).start()  # battery %, if the robot sends it
 
     def on_state(msg):
         state["msg"] = msg

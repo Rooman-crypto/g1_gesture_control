@@ -918,7 +918,9 @@ function show(st) {
   if (!s) { pill("conn", st.monitor_ok ? "no robot state yet" : "monitor stopped", "warn"); return; }
   if (st.age > 1) pill("conn", `no robot state for ${Math.round(st.age)} s`, "bad");
   else pill("conn", "live", "ok");
-  pill("battery", s.volt ? `battery ${s.volt.toFixed(1)} V` : "battery –", s.volt && s.volt < info.volt_warn ? "bad" : "");
+  const soc = s.soc != null ? `${s.soc}% · ` : "";
+  pill("battery", s.volt || s.soc != null ? `battery ${soc}${s.volt ? s.volt.toFixed(1) + " V" : ""}` : "battery –",
+       (s.volt && s.volt < info.volt_warn) || (s.soc != null && s.soc < 20) ? "bad" : "");
   const tilt = Math.max(Math.abs(s.rpy[0]), Math.abs(s.rpy[1])) * DEG;
   pill("tilt", `tilt ${tilt.toFixed(1)}°`, tilt > 10 ? "warn" : "");
   let hot = 0;
@@ -1113,7 +1115,7 @@ function logRowsIn(t0 = -Infinity, t1 = Infinity) {
       t: +f[0], mode: f[1],
       q: qi.map(i => num(f, i)), tau: taui.map(i => num(f, i)), temp: tempi.map(i => num(f, i)),
       cmd: f[cmdi[0]] === "" || cmdi[0] === undefined ? null : cmdi.map(i => +f[i]),
-      rpy: [num(f, idx.roll), num(f, idx.pitch)], volt: num(f, idx.volt), loop: num(f, idx.loop_ms),
+      rpy: [num(f, idx.roll), num(f, idx.pitch)], volt: num(f, idx.volt), loop: num(f, idx.loop_ms), soc: num(f, idx.soc),
       targets: { L: f[tL[0]] === "" ? null : tL.map(i => +f[i]),
                  R: f[tR[0]] === "" ? null : tR.map(i => +f[i]) },
     });
@@ -1125,18 +1127,20 @@ function summarize(name, rows) {
   if (!rows.length) { box.textContent = `${name}: empty`; return; }
   const dur = rows[rows.length - 1].t - rows[0].t;
   const teleop = teleopSpans(rows).reduce((a, [x, y]) => a + y - x, 0);
-  let hot = 0, hotT = -1, tilt = 0, volt = null, loop = null;
+  let hot = 0, hotT = -1, tilt = 0, volt = null, loop = null, soc = null;
   for (const r of rows) {
     r.temp.forEach((v, i) => { if (v != null && v > hotT) { hotT = v; hot = i; } });
     if (r.rpy[0] != null) tilt = Math.max(tilt, Math.abs(r.rpy[0]) * DEG, Math.abs(r.rpy[1]) * DEG);
     if (r.volt != null) volt = volt == null ? r.volt : Math.min(volt, r.volt);
     if (r.loop != null) loop = Math.max(loop || 0, r.loop);
+    if (r.soc != null) soc = soc == null ? r.soc : Math.min(soc, r.soc);
   }
   const p = (text, cls) => `<span class="pill ${cls || ""}">${text}</span>`;
   box.innerHTML = `<b></b><br>` + p(`${(dur / 60).toFixed(1)} min`) + p(`teleop ${(teleop / 60).toFixed(1)} min`) +
     p(`hottest: ${info.joints[hot]} ${hotT}°C`, hotT >= info.temp_stop ? "bad" : hotT >= info.temp_warn ? "warn" : "") +
     p(`most tilt ${tilt.toFixed(1)}°`, tilt > 10 ? "warn" : "") +
     (volt == null ? "" : p(`lowest battery ${volt.toFixed(1)} V`, volt < info.volt_warn ? "bad" : "")) +
+    (soc == null ? "" : p(`lowest battery ${soc}%`, soc < 20 ? "bad" : "")) +
     (loop == null ? "" : p(`worst control-loop gap ${loop.toFixed(1)} ms`, loop > 50 ? "warn" : ""));
   box.firstChild.textContent = name;
   if (logMarks.length) {

@@ -48,7 +48,9 @@ class Monitor:
         self.state = None
         self.loop = Rate("control loop", loop_dt, stall=loop_dt and max(0.05, 5 * loop_dt))
         self.state_rate = Rate("robot state (rt/lowstate)", stall=0.25)
-        self.stall = StallGuard(JOINT_NAMES)  # the players scale the arms' kp by stall.gains()
+        self.stall = StallGuard(JOINT_NAMES)
+        self.battery = None  # battery.py sets itself here when it listens
+        self.min_soc = None  # the players scale the arms' kp by stall.gains()
         self.broken = False
         self.too_hot = False  # an arm motor is too hot: no teleop
         self.file = self.writer = self.path = None
@@ -63,7 +65,7 @@ class Monitor:
             for n in JOINT_NAMES:
                 header += [f"{x}_{column(n)}" for x in ("q", "dq", "tau", "temp", "err")]
             header += ["roll", "pitch", "yaw", "gyro_x", "gyro_y", "gyro_z", "volt",
-                       "loop_ms", "stiff_L", "stiff_R", "event"]
+                       "loop_ms", "stiff_L", "stiff_R", "soc", "event"]
             self.writer.writerow(header)
             print(f"Logging to {os.path.relpath(self.path, HERE)}")
         self.t0 = time.monotonic()
@@ -126,6 +128,9 @@ class Monitor:
         self.max_tilt = max(self.max_tilt, tilt)
         if volt is not None:
             self.min_volt = volt if self.min_volt is None else min(self.min_volt, volt)
+        soc = self.battery.percent() if self.battery else None
+        if soc is not None:
+            self.min_soc = soc if self.min_soc is None else min(self.min_soc, soc)
         self._check(motors, temps, volt)
         self.stall.update(now, motors, arms_cmd, weight)
 
@@ -144,6 +149,7 @@ class Monitor:
             loop_ms = self.loop.worst_ms()  # the longest control-loop gap of the last second
             row.append("" if loop_ms is None else loop_ms)
             row += [f"{self.stall.gain[s]:.2f}" for s in "LR"]
+            row.append("" if soc is None else soc)
             new = events.since(self.event_n)
             if new:
                 self.event_n = new[-1]["n"]
@@ -162,7 +168,7 @@ class Monitor:
                 "tau": [round(m.tau_est, 2) for m in motors],
                 "temp": temps, "err": [m.motorstate for m in motors],
                 "targets": targets, "cmd": [round(v, 4) for v in arms_cmd] if arms_cmd else None,
-                "rpy": [round(v, 4) for v in rpy], "volt": volt and round(volt, 2),
+                "rpy": [round(v, 4) for v in rpy], "volt": volt and round(volt, 2), "soc": soc,
                 "too_hot": self.too_hot,
             }
             with self.history_lock:
@@ -173,7 +179,7 @@ class Monitor:
             hot = max(range(NUM_MOTORS), key=lambda i: temps[i])
             text = f"[status] hottest: {JOINT_NAMES[hot]} {temps[hot]}°C"
             if volt is not None:
-                text += f" | battery {volt:.1f} V"
+                text += f" | battery {volt:.1f} V" + ("" if soc is None else f" {soc}%")
             print(text + f" | tilt {tilt:.1f}°")
 
     def recent(self):
@@ -213,7 +219,8 @@ class Monitor:
             print(f"Summary: ran {run / 60:.1f} min, teleop {self.teleop_sec / 60:.1f} min")
             print(f"  hottest: {JOINT_NAMES[hot]} {self.max_temp[hot]}°C | most tilt "
                   f"{self.max_tilt:.1f}°" + ("" if self.min_volt is None
-                                            else f" | lowest battery {self.min_volt:.1f} V"))
+                                            else f" | lowest battery {self.min_volt:.1f} V")
+                  + ("" if self.min_soc is None else f" {self.min_soc}%"))
             print("  highest arm torques: " + ", ".join(
                 f"{JOINT_NAMES[i]} {self.max_tau[i]:.1f} Nm" for i in arms))
         if self.file:

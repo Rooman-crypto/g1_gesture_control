@@ -11,6 +11,7 @@ from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
+from .battery import Battery
 from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
@@ -141,6 +142,7 @@ def run_sim(args):
     # Read the robot state once, to know where the joints are right now.
     state = {}
     monitor = Monitor("sim", log=not args.no_log, loop_dt=CONTROL_DT)
+    Battery(monitor).start()  # battery %, if the robot sends it
 
     def on_state(msg):
         state["msg"] = msg

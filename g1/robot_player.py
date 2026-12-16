@@ -11,6 +11,7 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 
 from .events import event
 from .gestures import NAME_BY_ID
+from .battery import Battery
 from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
@@ -135,6 +136,7 @@ def run_robot(args):
     pub.Init()
     teleop = RobotTeleop(pub, args.speed)
     monitor = Monitor("robot", log=not args.no_log, loop_dt=ARM_SDK_DT)
+    Battery(monitor).start()  # battery %, if the robot sends it
 
     def on_state(msg):
         teleop.on_state(msg)
