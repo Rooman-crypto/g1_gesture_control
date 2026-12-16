@@ -40,7 +40,11 @@ LIMITS = {  # (low, high) for pitch, roll, yaw, elbow, from the G1 model
     "R": [(-3.09, 2.67), (-2.25, 1.59), (-2.62, 2.62), (-1.05, 2.09)],
 }
 
-SMOOTH_SEC = 0.2     # smoothing time: bigger = steadier but slower to follow
+# Smoothing adapts to how fast you move (a "One Euro" filter): a still arm is
+# filtered hard (no jitter), a fast one hardly at all (no lag).
+STILL_HZ = 1.0       # smoothing of a still arm: lower = steadier, more lag
+SPEED_GAIN = 1.0     # how quickly smoothing fades as the arm speeds up (per rad/s)
+SPEED_HZ = 1.0       # smoothing of the speed estimate itself
 SIDEWAYS_HOLD = 0.3  # arm almost straight out sideways: pitch can't be measured,
                      #   so it is held (fully when the arm is exactly sideways)
 STRAIGHT_HOLD = 0.35  # arm almost straight: yaw (twist) can't be measured, held
@@ -138,13 +142,13 @@ class Teleop:
     def __init__(self, mirror_arms=False):
         self.mirror_arms = mirror_arms  # True: your left arm moves the robot's right arm
         self.smoothed = {"L": None, "R": None}  # measured angles, before calibration
+        self.speed = {"L": None, "R": None}     # their smoothed speed, rad/s
         self.last_t = None
         self.calib = load_calibration()
 
     def update(self, lm, world, t):
         dt = 0.03 if self.last_t is None else max(t - self.last_t, 1e-3)
         self.last_t = t
-        k = 1.0 - math.exp(-dt / SMOOTH_SEC)  # smoothing step for this frame
 
         out = {"L": None, "R": None}
         if lm is None or world is None:
@@ -171,9 +175,9 @@ class Teleop:
             prev = self.smoothed[side]
             raw = limit(side, solve_angles(side, upper, fore, prev))
             if prev is None:
-                new = raw
+                new, self.speed[side] = raw, [0.0] * 4
             else:
-                new = [q + k * angle_diff(r, q) for q, r in zip(prev, raw)]
+                new, self.speed[side] = one_euro(prev, self.speed[side], raw, dt)
             self.smoothed[side] = new
             out[side] = limit(side, apply_calibration(self.calib, side, new))
 
@@ -182,6 +186,24 @@ class Teleop:
             right = out["L"] and limit("R", mirror(out["L"]))
             out = {"L": left, "R": right}
         return out
+
+def smoothing_step(hz, dt):
+    """How far to move towards a new reading this frame, for a cutoff of hz."""
+    return 1.0 - math.exp(-2.0 * math.pi * hz * dt)
+
+
+def one_euro(prev, speed, raw, dt):
+    """One filter step for a list of angles: (new angles, new speeds).
+    The faster an angle changes, the higher its cutoff, so the less lag."""
+    out, out_speed = [], []
+    for q, v, r in zip(prev, speed, raw):
+        d = angle_diff(r, q)
+        v = v + smoothing_step(SPEED_HZ, dt) * (d / dt - v)
+        hz = STILL_HZ + SPEED_GAIN * abs(v)
+        out.append(q + smoothing_step(hz, dt) * d)
+        out_speed.append(v)
+    return out, out_speed
+
 
 def apply_calibration(calib, side, angles):
     if calib is None:
