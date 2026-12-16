@@ -9,6 +9,8 @@ import os
 import threading
 import time
 
+from . import events
+
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder
 LOGS_DIR = os.path.join(HERE, "logs")
 
@@ -53,7 +55,7 @@ class Monitor:
             header += [f"cmd_{column(n)}" for n in JOINT_NAMES[15:]]
             for n in JOINT_NAMES:
                 header += [f"{x}_{column(n)}" for x in ("q", "dq", "tau", "temp", "err")]
-            header += ["roll", "pitch", "yaw", "gyro_x", "gyro_y", "gyro_z", "volt"]
+            header += ["roll", "pitch", "yaw", "gyro_x", "gyro_y", "gyro_z", "volt", "event"]
             self.writer.writerow(header)
             print(f"Logging to {os.path.relpath(self.path, HERE)}")
         self.t0 = time.monotonic()
@@ -71,12 +73,10 @@ class Monitor:
         self.next_snapshot = 0.0
         self.history = collections.deque(maxlen=int(HISTORY_SEC / SNAPSHOT_SEC) + 10)
         self.history_lock = threading.Lock()
-        self.events = collections.deque(maxlen=30)  # (clock time, warning text)
+        self.event_n = 0  # the events up to this number are in the log already
 
     def warn(self, text):
-        """Print a warning and keep it for the dashboard."""
-        print(text)
-        self.events.append((time.strftime("%H:%M:%S"), text))
+        events.event(text, "warn")
 
     def on_state(self, msg):
         self.state = msg
@@ -131,6 +131,11 @@ class Monitor:
                 row += [f"{m.q:.4f}", f"{m.dq:.3f}", f"{m.tau_est:.2f}", temp, m.motorstate]
             row += [f"{v:.4f}" for v in rpy] + [f"{v:.4f}" for v in s.imu_state.gyroscope]
             row.append("" if volt is None else f"{volt:.2f}")
+            new = events.since(self.event_n)
+            if new:
+                self.event_n = new[-1]["n"]
+            # the dashboard splits the log at commas, so an event text has none
+            row.append(" | ".join(e["text"].replace(",", ";").replace("\n", " ") for e in new))
             self.writer.writerow(row)
             if now - self.last_flush > 1.0:  # so a crash loses at most a second
                 self.file.flush()

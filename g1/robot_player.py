@@ -9,6 +9,7 @@ from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublish
 from unitree_sdk2py.g1.arm.g1_arm_action_client import G1ArmActionClient, action_map
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 
+from .events import event
 from .gestures import NAME_BY_ID
 from .dashboard import Dashboard
 from .inputs import start_inputs
@@ -59,7 +60,7 @@ class ActionPlayer:
     def _run(self, name):
         try:
             code = self.client.ExecuteAction(action_map.get(name))
-            print(f"'{name}': robot answered {code} (0 = ok)")
+            event(f"'{name}': robot answered {code} (0 = ok)")
             if name in HOLD_ACTIONS and code == 0:
                 time.sleep(HOLD_SECONDS)
                 self.client.ExecuteAction(action_map.get("release arm"))
@@ -67,7 +68,7 @@ class ActionPlayer:
         finally:
             with self.lock:
                 self.name = None
-            print(f"done: '{name}'")
+            event(f"done: '{name}'")
 
 
 class RobotArms:
@@ -105,7 +106,7 @@ class RobotArms:
     def step(self, now, block=None):
         with self.lock:
             if self.queued is not None and self.teleop.mode == "off":
-                print(self.actions.play(self.queued))
+                event(self.actions.play(self.queued))
                 self.queued = None
             if self.queued is not None:
                 block = block or f"playing '{self.queued}'"

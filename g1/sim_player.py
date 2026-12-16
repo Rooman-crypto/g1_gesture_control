@@ -12,6 +12,7 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
 from .dashboard import Dashboard
+from .events import event
 from .inputs import start_inputs
 from .monitor import Monitor
 from .sim_poses import SIM_GESTURES, REST_POSE
@@ -105,7 +106,7 @@ class GesturePlayer:
                 self.from_pose = list(target)
                 self.key_start = now
                 if not self.keys:
-                    print(f"done: '{self.name}'")
+                    event(f"done: '{self.name}'")
             return self.pose
 
 class SimArms:

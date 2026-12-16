@@ -19,6 +19,7 @@ from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
+from .events import event
 from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
@@ -109,10 +110,10 @@ def run_hanging(args):
         while True:
             now = time.perf_counter()
             if select_pressed(state["msg"]):
-                print("SELECT pressed on the remote")
+                event("SELECT pressed on the remote")
                 break
             if damp.is_set():
-                print("Damping mode pressed on the dashboard")
+                event("Damping mode pressed on the dashboard")
                 break
             ramp = min(1.0, (now - start) / RAMP_SEC)
             arms = player.step(now, block_reason(monitor, player))
@@ -123,7 +124,7 @@ def run_hanging(args):
             next_tick += CONTROL_DT
             time.sleep(max(0.0, next_tick - time.perf_counter()))
     finally:
-        print("Damping mode: all joints soft...")
+        event("Damping mode: all joints soft...")
         end = time.perf_counter() + DAMP_SEC
         while time.perf_counter() < end:
             send(pub, cmd, crc, mode_machine, [0.0] * NUM_MOTORS,

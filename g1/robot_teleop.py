@@ -20,6 +20,7 @@ import time
 from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
 from unitree_sdk2py.utils.crc import CRC
 
+from .events import event
 from .teleop_follower import TeleopFollower, TELEOP_SPEED
 
 ARM_SDK_DT = 0.02           # 50 Hz, like Unitree's example
@@ -57,7 +58,7 @@ class RobotTeleop:
         give the arms back, don't take them."""
         if block and self.mode in ("in", "on"):
             self.mode = "out"
-            print(f"teleop: {block} - giving the arms back to the robot")
+            event(f"teleop: {block} - giving the arms back to the robot")
         if self.mode == "off":
             if not (self.follower.engaged and allowed and not block):
                 return
@@ -71,7 +72,7 @@ class RobotTeleop:
             self.follower.take_over(arms_now, rest=arms_now)  # end where we started
             self.waist = [q[i] for i in WAIST]
             self.mode = "in"
-            print("teleop: taking the arms (rt/arm_sdk)")
+            event("teleop: taking the arms (rt/arm_sdk)")
 
         arms = self.follower.step(now)
         if self.mode == "out" and self.follower.engaged and not block:
@@ -82,12 +83,12 @@ class RobotTeleop:
                 self.mode = "on"
         elif self.mode == "on" and not self.follower.engaged:
             self.mode = "out"
-            print("teleop: giving the arms back to the robot")
+            event("teleop: giving the arms back to the robot")
         elif self.mode == "out":
             self.weight = max(0.0, self.weight - ARM_SDK_DT / FADE_OUT_SEC)
             if self.weight <= 0.0:
                 self.mode = "off"
-                print("teleop: the robot's controller has the arms again")
+                event("teleop: the robot's controller has the arms again")
         self.publish(arms)
 
     def publish(self, arms):
@@ -108,7 +109,7 @@ class RobotTeleop:
         """Stopping the program: fade the weight out where the arms are now."""
         if self.mode == "off":
             return
-        print("teleop: letting go of the arms...")
+        event("teleop: letting go of the arms...")
         arms = list(self.follower.pose)
         while self.weight > 0.0:
             self.weight = max(0.0, self.weight - ARM_SDK_DT / FADE_OUT_SEC)

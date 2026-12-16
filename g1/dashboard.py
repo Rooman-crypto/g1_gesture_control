@@ -11,6 +11,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import events
+from .events import event
 from .inputs import CAMERA
 from .monitor import JOINT_NAMES, LOGS_DIR, TEMP_WARN, TEMP_STOP, VOLT_WARN
 from .netinfo import interfaces
@@ -106,7 +108,7 @@ class Dashboard:
             "robot": snap,
             "age": None if snap is None else round(now - snap["time"], 2),
             "monitor_ok": not self.monitor.broken,
-            "events": list(self.monitor.events),
+            "events": [dict(e, t=round(e["time"] - self.monitor.t0, 2)) for e in events.recent()],
             "paused": self.arms.paused,
             "speed": round(self.arms.follower.speed, 2),
             "remote": now - self.remote_last < REMOTE_SEC,
@@ -129,12 +131,18 @@ class Dashboard:
             lo, hi = SPEED_RANGE
             self.arms.follower.speed = max(lo, min(hi, float(c.get("value"))))
             message = f"teleop speed {self.arms.follower.speed:.1f} rad/s"
+        elif do == "note":
+            text = " ".join(str(c.get("text", "")).split())[:200]
+            if not text:
+                return {"ok": False, "message": "empty note"}
+            event(f"note: {text}", "note")
+            return {"ok": True, "message": "note saved in the log"}
         elif do == "damp" and self.damp is not None:
             self.damp()
             message = "damping mode"
         else:
             return {"ok": False, "message": f"unknown control {do!r}"}
-        print(f"[dashboard] {message}")
+        event(f"[dashboard] {message}")
         return {"ok": True, "message": message}
 
     def remote_teleop(self, c):
@@ -145,7 +153,7 @@ class Dashboard:
         if CAMERA["what"] == "arm angles" and now - CAMERA["last"] < REMOTE_SEC:
             return {"ok": False, "message": "camera.py teleop is sending arm angles - stop it first"}
         if now - self.remote_last >= REMOTE_SEC:
-            print("[dashboard] remote teleop: the arms follow the sliders")
+            event("[dashboard] remote teleop: the arms follow the sliders")
         self.remote_last = now
         self.arms.on_teleop(json.dumps({s: c.get(s) for s in "LR"}))
         return {"ok": True, "message": "remote teleop"}

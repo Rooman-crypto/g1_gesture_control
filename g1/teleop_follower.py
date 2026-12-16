@@ -5,6 +5,7 @@ import math
 import threading
 import time
 
+from .events import event
 from .sim_poses import REST_POSE
 from .teleop import LIMITS
 
@@ -51,7 +52,7 @@ class TeleopFollower:
             self.last_msg = time.monotonic()
             if not self.engaged:
                 self.engaged = True
-                print("teleop: arm angles arriving - the arms follow them")
+                event("teleop: arm angles arriving - the arms follow them")
 
     def current_targets(self):
         """The angles we follow right now (for the log): {"L": [4] or None, "R": ...}."""
@@ -80,7 +81,7 @@ class TeleopFollower:
                 if tracking != self.tracking[side]:
                     self.tracking[side] = tracking
                     arm_name = "left" if side == "L" else "right"
-                    print(f"{arm_name} arm: {'following you' if tracking else 'lost - back to rest'}")
+                    event(f"{arm_name} arm: {'following you' if tracking else 'lost - back to rest'}")
                 rest = self.rest[offset:offset + 7]
                 goal = (target + rest[4:]) if tracking else rest  # wrists stay as at rest
                 max_step = (self.speed if tracking else REST_SPEED) * dt
@@ -92,6 +93,6 @@ class TeleopFollower:
             at_rest = max(abs(a - b) for a, b in zip(self.pose, self.rest)) < 1e-3
             if self.engaged and not fresh and at_rest:
                 self.engaged = False
-                print("teleop: stopped, arms at rest")
+                event("teleop: stopped, arms at rest")
             return list(self.pose)
 

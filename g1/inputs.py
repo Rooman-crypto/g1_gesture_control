@@ -5,6 +5,7 @@ import threading
 import time
 
 from .discovery import announce
+from .events import event
 from .gestures import NAME_BY_ID, TELEOP_PREFIX, to_gesture_name
 
 PENDING_SEC = 3.0  # a gesture seen while busy is still played if the robot is free within this time
@@ -47,10 +48,10 @@ class CameraTrigger:
         while True:
             with self.lock:
                 if self.pending and time.time() - self.pending[1] > PENDING_SEC:
-                    print(f"[camera] '{self.pending[0]}' waited too long, dropped")
+                    event(f"[camera] '{self.pending[0]}' waited too long, dropped")
                     self.pending = None
                 if self.pending and not self.player.busy():
-                    print("[camera]", self.player.play(self.pending[0]))
+                    event("[camera] " + self.player.play(self.pending[0]))
                     self.pending = None
             time.sleep(0.02)
 
@@ -93,7 +94,7 @@ def terminal_input(player):
                 print(f"  {gid:2d}  {name}{mark}")
             continue
         if text.strip():
-            print(player.play(to_gesture_name(text)))
+            event(player.play(to_gesture_name(text)))
 
 
 def start_inputs(player, port):

@@ -35,7 +35,7 @@ def read_log(path):
     header, rows = rows[0], rows[1:]
     data = {}
     for i, name in enumerate(header):
-        if name == "mode":
+        if name in ("mode", "event"):  # text
             data[name] = [r[i] for r in rows]
         else:
             data[name] = [float(r[i]) if r[i] != "" else NAN for r in rows]
