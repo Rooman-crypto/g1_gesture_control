@@ -103,12 +103,37 @@ class GestureMappingTests(unittest.TestCase):
         with patch.object(detector, "waving", return_value=True):
             self.assertEqual(detector.classify(f), "reject")
 
+    def test_hand_at_the_mouth_is_a_kiss(self):
+        detector = GestureDetector()
+        at_mouth = lambda: SimpleNamespace(**{**vars(arm("FACE")), "mouth": 0.2})
+        self.assertEqual(detector.classify(body_frame(right=at_mouth())), "right kiss")
+        self.assertEqual(detector.classify(body_frame(left=at_mouth())), "left kiss")
+        self.assertEqual(detector.classify(body_frame(right=at_mouth(), left=at_mouth())), "two-hand kiss")
+
+    def test_hands_opening_and_closing_is_a_clap(self):
+        detector = GestureDetector()
+        raw = None
+        for k in range(30):  # 1 s at 30 fps, the hands closing and opening 3 times
+            f = body_frame(right=arm("CHEST", across=-0.3), left=arm("CHEST", across=0.3))
+            f["hands_dist"] = 0.2 + 0.6 * abs(((k / 5) % 2) - 1)
+            _, raw = detector.update(f, k / 30)
+        self.assertEqual(raw, "clap")
+
+    def test_hands_held_apart_is_not_a_clap(self):
+        detector = GestureDetector()
+        for k in range(30):
+            f = body_frame(right=arm("CHEST", across=-0.3), left=arm("CHEST", across=0.3))
+            f["hands_dist"] = 0.8
+            _, raw = detector.update(f, k / 30)
+        self.assertNotEqual(raw, "clap")
+
     def test_measure_with_a_person_in_view(self):
         # A whole body, so measure() runs all of its code (not just the early "no person" return).
         lm = [SimpleNamespace(x=0.5, y=0.5, z=0.0, visibility=0.99) for _ in range(33)]
         lm[11].x, lm[12].x = 0.62, 0.38             # shoulders 150 px apart
         lm[13].y = lm[14].y = 0.65                  # elbows
-        lm[15].y = lm[16].y = 0.8                   # wrists: arms down
+        for i in range(15, 23):                     # wrists and fingers: arms down
+            lm[i].y = 0.8
         f = measure(lm, lm, 640, 480)
         self.assertIsNotNone(f)
         self.assertEqual(GestureDetector().classify(f), "none")
