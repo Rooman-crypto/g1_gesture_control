@@ -9,9 +9,10 @@ from .events import event
 from .sim_poses import REST_POSE
 from .teleop import LIMITS
 
-TELEOP_SPEED = 1.2    # rad/s: the fastest any arm joint may move (--speed changes it)
-FOLLOW_SEC = 0.3      # the arm covers ~63% of the remaining way in this time, so it
+TELEOP_SPEED = 2.0    # rad/s: the fastest any arm joint may move (--speed changes it)
+FOLLOW_SEC = 0.1      # the arm covers ~63% of the remaining way in this time, so it
                       #   slows down smoothly near the target instead of stopping hard
+                      #   (camera.py already smooths, adapting to how fast you move)
 MAX_DQ = 3.0          # rad/s: the most joint speed we ever send along with a target
 REST_SPEED = 0.8      # rad/s: speed when going back to rest
 LOST_SEC = 0.5        # no angles for an arm for this long = tracking lost -> it goes to rest;

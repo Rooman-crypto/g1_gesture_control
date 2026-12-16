@@ -19,7 +19,7 @@ from .netinfo import interfaces
 from .teleop import LIMITS
 
 DEFAULT_PORT = 8080
-SPEED_RANGE = (0.2, 2.0)  # rad/s: what the speed slider may set
+SPEED_RANGE = (0.2, 3.0)  # rad/s: what the speed slider may set
 VIDEO_GONE_SEC = 5.0  # the camera video stream ends after this long without a picture
 REMOTE_SEC = 1.0  # remote teleop counts as on while the page sent angles this recently
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
