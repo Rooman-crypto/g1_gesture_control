@@ -149,6 +149,15 @@
       <div class="note">Also in the log and as lines on the graphs (yellow: warning, blue: note).</div>
     </div>
     <div class="card">
+      <h2>Loop health</h2>
+      <table>
+        <thead><tr><th></th><th>per s</th><th>worst gap ms</th><th>late</th><th>last</th></tr></thead>
+        <tbody id="health"></tbody>
+      </table>
+      <div class="note">Control loop: the player's commands, 500/s (sim, hanging) or 50/s (standing);
+        late = a gap over 2 periods (total since the start). Page: how long this page waits for the player.</div>
+    </div>
+    <div class="card">
       <h2>Joints</h2>
       <table>
         <thead><tr><th>joint</th><th>angle °</th><th>target °</th><th>torque Nm</th><th>temp °C</th></tr></thead>
@@ -369,8 +378,45 @@ function fillEvents(ul, events, when) {  // newest first
     ul.appendChild(li);
   }
 }
+// rows of the Loop health card: [name, per s, worst gap, late, last] and how worrying each is
+function fillHealth(h) {
+  const rows = [];
+  const ago = s => s.ago_ms < 1000 ? `${Math.round(s.ago_ms)} ms ago` : `${(s.ago_ms / 1000).toFixed(0)} s ago`;
+  const loop = h.loop;
+  if (loop) {
+    const want = 1000 / loop.period_ms;
+    rows.push(["control loop", loop.rate == null ? "…" : `${loop.rate.toFixed(0)} / ${want.toFixed(0)}`,
+               loop.worst_ms, `${loop.late ?? "…"} (${loop.late_total})`, ago(loop),
+               loop.ago_ms > 5 * loop.period_ms ? "bad" : loop.late || loop.rate < 0.9 * want ? "warn" : ""]);
+  } else rows.push(["control loop", "–", "–", "–", "not running", "bad"]);
+  const st = h.state;
+  rows.push(st ? ["robot state", st.rate ?? "…", st.worst_ms ?? "…", "", ago(st), st.ago_ms > 500 ? "bad" : st.worst_ms > 100 ? "warn" : ""]
+               : ["robot state", "–", "–", "", "nothing yet", "bad"]);
+  const cam = h.camera;
+  rows.push(cam ? ["camera", cam.ago_ms > 2000 ? 0 : cam.rate ?? "…", cam.ago_ms > 2000 ? "–" : cam.worst_ms ?? "…", "", ago(cam), cam.ago_ms > 2000 ? "dim" : ""]
+                : ["camera", "–", "–", "", "nothing yet", "dim"]);
+  const pg = pageRate.report;
+  rows.push(["page", pg ? pg.rate : "…", pg ? pg.worst_ms : "…", "", `${pageRate.lastMs} ms wait`, pg && pg.worst_ms > 1000 ? "warn" : ""]);
+  const body = $("health");
+  body.innerHTML = "";
+  for (const r of rows) {
+    const tr = body.insertRow();
+    r.slice(0, 5).forEach((v, k) => { const c = tr.insertCell(); c.textContent = v; if (k) c.className = r[5]; });
+  }
+}
+const pageRate = { start: performance.now(), count: 0, worst: 0, lastMs: 0, report: null };
+function pageTick(waitMs) {  // one answer from the player
+  const now = performance.now();
+  pageRate.count++; pageRate.lastMs = Math.round(waitMs); pageRate.worst = Math.max(pageRate.worst, waitMs);
+  if (now - pageRate.start >= 1000) {
+    pageRate.report = { rate: (pageRate.count * 1000 / (now - pageRate.start)).toFixed(0), worst_ms: Math.round(pageRate.worst) };
+    Object.assign(pageRate, { start: now, count: 0, worst: 0 });
+  }
+}
+
 function show(st) {
   lastState = st;
+  if (st.health) fillHealth(st.health);
   showControls(st);
   pill("activity", (st.paused ? "teleop paused · " : "") + activityText(st.activity) +
        (st.remote && st.activity.startsWith("teleop") ? " (dashboard)" : ""),
@@ -552,7 +598,7 @@ function parseLog(text) {
     rows.push({
       t: +f[0], mode: f[1],
       q: qi.map(i => num(f, i)), tau: taui.map(i => num(f, i)), temp: tempi.map(i => num(f, i)),
-      rpy: [num(f, idx.roll), num(f, idx.pitch)], volt: num(f, idx.volt),
+      rpy: [num(f, idx.roll), num(f, idx.pitch)], volt: num(f, idx.volt), loop: num(f, idx.loop_ms),
       targets: { L: f[tL[0]] === "" ? null : tL.map(i => +f[i]),
                  R: f[tR[0]] === "" ? null : tR.map(i => +f[i]) },
     });
@@ -564,17 +610,19 @@ function summarize(name, rows) {
   if (!rows.length) { box.textContent = `${name}: empty`; return; }
   const dur = rows[rows.length - 1].t - rows[0].t;
   const teleop = teleopSpans(rows).reduce((a, [x, y]) => a + y - x, 0);
-  let hot = 0, hotT = -1, tilt = 0, volt = null;
+  let hot = 0, hotT = -1, tilt = 0, volt = null, loop = null;
   for (const r of rows) {
     r.temp.forEach((v, i) => { if (v != null && v > hotT) { hotT = v; hot = i; } });
     if (r.rpy[0] != null) tilt = Math.max(tilt, Math.abs(r.rpy[0]) * DEG, Math.abs(r.rpy[1]) * DEG);
     if (r.volt != null) volt = volt == null ? r.volt : Math.min(volt, r.volt);
+    if (r.loop != null) loop = Math.max(loop || 0, r.loop);
   }
   const p = (text, cls) => `<span class="pill ${cls || ""}">${text}</span>`;
   box.innerHTML = `<b></b><br>` + p(`${(dur / 60).toFixed(1)} min`) + p(`teleop ${(teleop / 60).toFixed(1)} min`) +
     p(`hottest: ${info.joints[hot]} ${hotT}°C`, hotT >= info.temp_stop ? "bad" : hotT >= info.temp_warn ? "warn" : "") +
     p(`most tilt ${tilt.toFixed(1)}°`, tilt > 10 ? "warn" : "") +
-    (volt == null ? "" : p(`lowest battery ${volt.toFixed(1)} V`, volt < info.volt_warn ? "bad" : ""));
+    (volt == null ? "" : p(`lowest battery ${volt.toFixed(1)} V`, volt < info.volt_warn ? "bad" : "")) +
+    (loop == null ? "" : p(`worst control-loop gap ${loop.toFixed(1)} ms`, loop > 50 ? "warn" : ""));
   box.firstChild.textContent = name;
   if (logMarks.length) {
     const ul = document.createElement("ul");
@@ -635,7 +683,10 @@ async function poll() {
       hist = await (await fetch("api/history")).json();  // the graphs start full
       dirty = true;
     }
-    show(await (await fetch("api/state")).json());
+    const asked = performance.now();
+    const st = await (await fetch("api/state")).json();
+    pageTick(performance.now() - asked);
+    show(st);
   } catch (e) {
     pill("conn", "player not reachable", "bad");
   } finally {

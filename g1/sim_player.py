@@ -164,7 +164,7 @@ def run_sim(args):
 
     # Read the robot state once, to know where the joints are right now.
     state = {}
-    monitor = Monitor("sim", log=not args.no_log)
+    monitor = Monitor("sim", log=not args.no_log, loop_dt=CONTROL_DT)
 
     def on_state(msg):
         state["msg"] = msg
@@ -201,6 +201,7 @@ def run_sim(args):
     ticks = 0
     try:
         while True:
+            monitor.loop.tick()
             arms = player.step(time.perf_counter(), block_reason(monitor, player))
             send(pub, cmd, crc, mode_machine, legs_and_waist + list(arms))
             ticks += 1

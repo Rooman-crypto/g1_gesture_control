@@ -10,6 +10,7 @@ import threading
 import time
 
 from . import events
+from .health import Rate
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder
 LOGS_DIR = os.path.join(HERE, "logs")
@@ -39,9 +40,12 @@ def column(name):
 
 
 class Monitor:
-    def __init__(self, kind, log=True):
-        """kind: 'robot', 'hanging' or 'sim' (the start of the log file name)."""
+    def __init__(self, kind, log=True, loop_dt=None):
+        """kind: 'robot', 'hanging' or 'sim' (the start of the log file name).
+        loop_dt: the player's control period; it calls loop.tick() every period."""
         self.state = None
+        self.loop = Rate("control loop", loop_dt, stall=loop_dt and max(0.05, 5 * loop_dt))
+        self.state_rate = Rate("robot state (rt/lowstate)", stall=0.25)
         self.broken = False
         self.too_hot = False  # an arm motor is too hot: no teleop
         self.file = self.writer = self.path = None
@@ -55,7 +59,8 @@ class Monitor:
             header += [f"cmd_{column(n)}" for n in JOINT_NAMES[15:]]
             for n in JOINT_NAMES:
                 header += [f"{x}_{column(n)}" for x in ("q", "dq", "tau", "temp", "err")]
-            header += ["roll", "pitch", "yaw", "gyro_x", "gyro_y", "gyro_z", "volt", "event"]
+            header += ["roll", "pitch", "yaw", "gyro_x", "gyro_y", "gyro_z", "volt",
+                       "loop_ms", "event"]
             self.writer.writerow(header)
             print(f"Logging to {os.path.relpath(self.path, HERE)}")
         self.t0 = time.monotonic()
@@ -80,6 +85,7 @@ class Monitor:
 
     def on_state(self, msg):
         self.state = msg
+        self.state_rate.tick()
 
     def tick(self, mode, targets=None, arms_cmd=None, weight=None):
         """Call often (any rate). mode: a short text of what the player does now.
@@ -131,6 +137,8 @@ class Monitor:
                 row += [f"{m.q:.4f}", f"{m.dq:.3f}", f"{m.tau_est:.2f}", temp, m.motorstate]
             row += [f"{v:.4f}" for v in rpy] + [f"{v:.4f}" for v in s.imu_state.gyroscope]
             row.append("" if volt is None else f"{volt:.2f}")
+            loop_ms = self.loop.worst_ms()  # the longest control-loop gap of the last second
+            row.append("" if loop_ms is None else loop_ms)
             new = events.since(self.event_n)
             if new:
                 self.event_n = new[-1]["n"]

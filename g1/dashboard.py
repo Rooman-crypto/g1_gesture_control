@@ -112,6 +112,8 @@ class Dashboard:
             "paused": self.arms.paused,
             "speed": round(self.arms.follower.speed, 2),
             "remote": now - self.remote_last < REMOTE_SEC,
+            "health": {"loop": self.monitor.loop.status(), "state": self.monitor.state_rate.status(),
+                       "camera": CAMERA["rate"].status()},
         }
 
     def control(self, c):

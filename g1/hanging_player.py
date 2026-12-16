@@ -72,7 +72,7 @@ def run_hanging(args):
     print("Unitree's controller is off.")
 
     state = {}
-    monitor = Monitor("hanging", log=not args.no_log)
+    monitor = Monitor("hanging", log=not args.no_log, loop_dt=CONTROL_DT)
 
     def on_state(msg):
         state["msg"] = msg
@@ -108,6 +108,7 @@ def run_hanging(args):
     ticks = 0
     try:
         while True:
+            monitor.loop.tick()
             now = time.perf_counter()
             if select_pressed(state["msg"]):
                 event("SELECT pressed on the remote")

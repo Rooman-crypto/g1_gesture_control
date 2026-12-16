@@ -134,7 +134,7 @@ def run_robot(args):
     pub = ChannelPublisher("rt/arm_sdk", LowCmd_)
     pub.Init()
     teleop = RobotTeleop(pub, args.speed)
-    monitor = Monitor("robot", log=not args.no_log)
+    monitor = Monitor("robot", log=not args.no_log, loop_dt=ARM_SDK_DT)
 
     def on_state(msg):
         teleop.on_state(msg)
@@ -149,6 +149,7 @@ def run_robot(args):
     try:
         next_tick = time.perf_counter()
         while True:
+            monitor.loop.tick()
             arms.step(time.perf_counter(), block_reason(monitor, arms))
             on = teleop.mode != "off"
             monitor.tick(arms.mode_text(), teleop.follower.current_targets(),

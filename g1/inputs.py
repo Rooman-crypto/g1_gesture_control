@@ -7,11 +7,13 @@ import time
 from .discovery import announce
 from .events import event
 from .gestures import NAME_BY_ID, TELEOP_PREFIX, to_gesture_name
+from .health import Rate
 
 PENDING_SEC = 3.0  # a gesture seen while busy is still played if the robot is free within this time
 
-# The camera's last message, for the dashboard: when (time.monotonic()) and what.
-CAMERA = {"last": None, "what": None}
+# The camera's last message, for the dashboard: when (time.monotonic()) and what;
+# and how often it sends.
+CAMERA = {"last": None, "what": None, "rate": Rate("camera")}
 
 
 class CameraTrigger:
@@ -71,6 +73,7 @@ def udp_listener(player, port):
         text = data.decode("utf-8", "ignore")
         CAMERA["what"] = "arm angles" if text.startswith(TELEOP_PREFIX) else text.strip()[:40]
         CAMERA["last"] = time.monotonic()
+        CAMERA["rate"].tick()
         if text.startswith(TELEOP_PREFIX):
             if on_teleop is not None:
                 on_teleop(text[len(TELEOP_PREFIX):])
