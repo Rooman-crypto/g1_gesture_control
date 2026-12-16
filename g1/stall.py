@@ -1,0 +1,112 @@
+"""Stall protection: an arm that pushes hard but can't move (caught on the
+harness, a leg, its own hand...) is made soft, so its motors don't cook.
+
+Seen in a real hanging log: the right arm, sent to rest, was blocked 24°
+from its target and pushed with 17 Nm for 13 s; its shoulder heated from
+55 to 123 °C. The temperature stop couldn't help - going to rest was the
+blocked move.
+
+The rule (checked on the real logs: it fires only on the stalls in them):
+one joint of an arm is more than STALL_ERR from where it's commanded, pushes
+more than STALL_TAU and doesn't move, for STALL_SEC. Then that arm's
+stiffness (kp) goes down to SOFT_GAIN of normal. It gets stiff again,
+slowly, when it is close to its command again for FREE_SEC (in teleop: move
+your arm to where the robot's arm is), or with "stiffen" on the dashboard.
+Only the arms we command are watched (not during Unitree's own actions).
+"""
+
+import threading
+
+from .events import event
+
+STALL_ERR = 0.25    # rad (14°) from the command ...
+STALL_TAU = 3.0     # Nm pushing ...
+STALL_DQ = 0.05     # rad/s: ... and not moving ...
+STALL_SEC = 2.0     # ... this long = stuck
+SOFT_GAIN = 0.1     # a stuck arm keeps this much of its stiffness
+SOFTEN_SEC = 0.3    # how fast it gets soft ...
+STIFFEN_SEC = 2.0   # ... and stiff again
+FREE_ERR = 0.1      # rad: every joint this close to its command ...
+FREE_SEC = 0.5      # ... this long = free again
+
+ARMS = {"L": range(15, 22), "R": range(22, 29)}
+SIDE_NAME = {"L": "left arm", "R": "right arm"}
+
+
+class StallGuard:
+    def __init__(self, joint_names):
+        self.names = joint_names
+        self.lock = threading.Lock()
+        self.gain = {"L": 1.0, "R": 1.0}   # kp multiplier, what the players use
+        self.soft = {"L": False, "R": False}
+        self.stuck_since = {"L": None, "R": None}
+        self.free_since = {"L": None, "R": None}
+        self.last = None
+
+    def update(self, now, motors, arms_cmd, weight):
+        """Call regularly (the monitor: 50 Hz). motors: rt/lowstate motor_state;
+        arms_cmd: the 14 arm angles we command, or None; weight: rt/arm_sdk
+        weight (standing robot) or None."""
+        messages = []
+        with self.lock:
+            dt = 0.0 if self.last is None else min(now - self.last, 0.1)
+            self.last = now
+            ours = arms_cmd is not None and (weight is None or weight >= 0.99)
+            for side, motors_of_arm in ARMS.items():
+                if ours:
+                    stuck, close = None, True
+                    for i in motors_of_arm:
+                        m = motors[i]
+                        err = arms_cmd[i - 15] - m.q
+                        if abs(err) > FREE_ERR:
+                            close = False
+                        if abs(err) > STALL_ERR and abs(m.tau_est) > STALL_TAU and abs(m.dq) < STALL_DQ:
+                            if stuck is None or abs(m.tau_est) > abs(stuck[2]):
+                                stuck = (i, err, m.tau_est)
+                    if not self.soft[side]:
+                        self.free_since[side] = None
+                        if stuck is None:
+                            self.stuck_since[side] = None
+                        elif self.stuck_since[side] is None:
+                            self.stuck_since[side] = now
+                        elif now - self.stuck_since[side] >= STALL_SEC:
+                            self.soft[side] = True
+                            i, err, tau = stuck
+                            messages.append((
+                                f"STUCK: {SIDE_NAME[side]} pushes but can't move ({self.names[i]} "
+                                f"{abs(tau):.1f} Nm, {abs(err) * 57.3:.0f}° from its target) - "
+                                f"made soft. It gets stiff again when it's back near its target "
+                                f"(or 'stiffen' on the dashboard)", "warn"))
+                    else:
+                        self.stuck_since[side] = None
+                        if not close:
+                            self.free_since[side] = None
+                        elif self.free_since[side] is None:
+                            self.free_since[side] = now
+                        elif now - self.free_since[side] >= FREE_SEC:
+                            self.soft[side] = False
+                            messages.append((f"{SIDE_NAME[side]}: free again - getting stiff", "info"))
+                else:
+                    self.stuck_since[side] = self.free_since[side] = None
+                goal = SOFT_GAIN if self.soft[side] else 1.0
+                rate = (1.0 - SOFT_GAIN) * dt / (SOFTEN_SEC if self.soft[side] else STIFFEN_SEC)
+                g = self.gain[side]
+                self.gain[side] = max(goal, g - rate) if g > goal else min(goal, g + rate)
+        for text, kind in messages:  # outside the lock: event() prints
+            event(text, kind)
+
+    def stiffen(self):
+        """The dashboard's button: make the soft arms stiff again (slowly)."""
+        with self.lock:
+            sides = [s for s in ARMS if self.soft[s]]
+            for s in sides:
+                self.soft[s] = False
+        return sides
+
+    def gains(self):
+        """The kp multiplier for each of the 14 arm motors (left arm, right arm)."""
+        return [self.gain["L"]] * 7 + [self.gain["R"]] * 7
+
+    def status(self):
+        with self.lock:
+            return {s: {"soft": self.soft[s], "gain": round(self.gain[s], 2)} for s in ARMS}

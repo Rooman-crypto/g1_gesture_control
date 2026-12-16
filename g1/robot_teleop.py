@@ -44,6 +44,7 @@ class RobotTeleop:
         self.waist = [0.0, 0.0, 0.0]
         self.warned = False
         self.last_arms = None  # the last arm angles sent
+        self.gains = [1.0] * 14  # arm kp multipliers (stall guard: a stuck arm gets soft)
 
     def on_state(self, msg):
         self.state = msg
@@ -100,7 +101,7 @@ class RobotTeleop:
             m.q = q
             m.dq = 0.0
             m.tau = 0.0
-            m.kp = KP
+            m.kp = KP * (self.gains[i - ARM_START] if i >= ARM_START else 1.0)
             m.kd = KD
         cmd.crc = self.crc.Crc(cmd)
         self.pub.Write(cmd)

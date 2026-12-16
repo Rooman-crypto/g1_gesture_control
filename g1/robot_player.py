@@ -150,6 +150,7 @@ def run_robot(args):
         next_tick = time.perf_counter()
         while True:
             monitor.loop.tick()
+            teleop.gains = monitor.stall.gains()
             arms.step(time.perf_counter(), block_reason(monitor, arms))
             on = teleop.mode != "off"
             monitor.tick(arms.mode_text(), teleop.follower.current_targets(),

@@ -203,7 +203,8 @@ def run_sim(args):
         while True:
             monitor.loop.tick()
             arms = player.step(time.perf_counter(), block_reason(monitor, player))
-            send(pub, cmd, crc, mode_machine, legs_and_waist + list(arms))
+            send(pub, cmd, crc, mode_machine, legs_and_waist + list(arms),
+                 arm_kp(KP, monitor.stall.gains()))
             ticks += 1
             if ticks % MONITOR_EVERY == 0:
                 monitor.tick(player.mode_text(), player.teleop.current_targets(), arms)
@@ -218,6 +219,11 @@ def block_reason(monitor, arms):
     if monitor.too_hot:
         return "too hot"
     return "paused" if arms.paused else None
+
+
+def arm_kp(kp, gains):
+    """kp with the arms' part scaled by the stall guard's gains (1 = normal)."""
+    return list(kp[:ARM_START]) + [k * g for k, g in zip(kp[ARM_START:], gains)]
 
 
 def send(pub, cmd, crc, mode_machine, targets, kp=KP, kd=KD):

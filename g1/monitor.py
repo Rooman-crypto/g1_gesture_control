@@ -1,7 +1,8 @@
 """Watches the robot (or the sim) through rt/lowstate: writes a log, shows a
 status line, warns about hot motors and a low battery, and prints a summary
 at the end. It only reports - except when an ARM motor gets too hot, then
-teleop stops until it cools down (the robot keeps standing)."""
+teleop stops until it cools down (the robot keeps standing), and when an arm
+is stuck (stall.py), then that arm gets soft."""
 
 import collections
 import csv
@@ -11,6 +12,7 @@ import time
 
 from . import events
 from .health import Rate
+from .stall import StallGuard
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder
 LOGS_DIR = os.path.join(HERE, "logs")
@@ -46,6 +48,7 @@ class Monitor:
         self.state = None
         self.loop = Rate("control loop", loop_dt, stall=loop_dt and max(0.05, 5 * loop_dt))
         self.state_rate = Rate("robot state (rt/lowstate)", stall=0.25)
+        self.stall = StallGuard(JOINT_NAMES)  # the players scale the arms' kp by stall.gains()
         self.broken = False
         self.too_hot = False  # an arm motor is too hot: no teleop
         self.file = self.writer = self.path = None
@@ -60,7 +63,7 @@ class Monitor:
             for n in JOINT_NAMES:
                 header += [f"{x}_{column(n)}" for x in ("q", "dq", "tau", "temp", "err")]
             header += ["roll", "pitch", "yaw", "gyro_x", "gyro_y", "gyro_z", "volt",
-                       "loop_ms", "event"]
+                       "loop_ms", "stiff_L", "stiff_R", "event"]
             self.writer.writerow(header)
             print(f"Logging to {os.path.relpath(self.path, HERE)}")
         self.t0 = time.monotonic()
@@ -124,6 +127,7 @@ class Monitor:
         if volt is not None:
             self.min_volt = volt if self.min_volt is None else min(self.min_volt, volt)
         self._check(motors, temps, volt)
+        self.stall.update(now, motors, arms_cmd, weight)
 
         if self.writer and now >= self.next_log:
             # on a fixed schedule, so a tick a little early isn't skipped
@@ -139,6 +143,7 @@ class Monitor:
             row.append("" if volt is None else f"{volt:.2f}")
             loop_ms = self.loop.worst_ms()  # the longest control-loop gap of the last second
             row.append("" if loop_ms is None else loop_ms)
+            row += [f"{self.stall.gain[s]:.2f}" for s in "LR"]
             new = events.since(self.event_n)
             if new:
                 self.event_n = new[-1]["n"]

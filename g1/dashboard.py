@@ -112,6 +112,7 @@ class Dashboard:
             "paused": self.arms.paused,
             "speed": round(self.arms.follower.speed, 2),
             "remote": now - self.remote_last < REMOTE_SEC,
+            "stall": self.monitor.stall.status(),
             "health": {"loop": self.monitor.loop.status(), "state": self.monitor.state_rate.status(),
                        "camera": CAMERA["rate"].status()},
         }
@@ -133,6 +134,10 @@ class Dashboard:
             lo, hi = SPEED_RANGE
             self.arms.follower.speed = max(lo, min(hi, float(c.get("value"))))
             message = f"teleop speed {self.arms.follower.speed:.1f} rad/s"
+        elif do == "stiffen":
+            sides = self.monitor.stall.stiffen()
+            message = ("stiffening the " + " and ".join({"L": "left", "R": "right"}[s] for s in sides)
+                       + " arm" if sides else "no arm is soft")
         elif do == "note":
             text = " ".join(str(c.get("text", "")).split())[:200]
             if not text:
