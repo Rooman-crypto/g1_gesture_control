@@ -25,6 +25,7 @@ from g1.discovery import PlayerAddress
 from g1.gestures import DEFAULT_PORT
 from g1.hands import (HandFinder, HandMotionDetector, ComboReader, SIDE_COLORS,
                       SIDE_MOTION_TO_G1_GESTURE, get_handedness, draw_landmarks, draw_status)
+from g1.video import VideoSender
 from g1.vision import LatestFrame, open_camera, put
 
 WINDOW = "g1_gesture_control hands"
@@ -42,6 +43,8 @@ def parse_args():
     parser.add_argument("--width", type=int, default=1280, help="camera image width")
     parser.add_argument("--height", type=int, default=720, help="camera image height")
     parser.add_argument("--fps", type=int, default=30, help="camera frames per second")
+    parser.add_argument("--no-video", action="store_true",
+                        help="don't send the window's picture to the player (for its dashboard)")
     return parser.parse_args()
 
 
@@ -49,6 +52,7 @@ def main():
     args = parse_args()
     player = None if args.dry_run else PlayerAddress(args.host, args.port)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    video = None if args.no_video else VideoSender(sock)
 
     cap = open_camera(args.camera, args.width, args.height, args.fps)
     if cap is None:
@@ -126,6 +130,8 @@ def main():
         put(frame, f"{player_text} | f = fullscreen, q = quit",
             (int(20 * k), frame.shape[0] - int(20 * k)), 0.55)
         cv2.imshow(WINDOW, frame)
+        if video is not None:
+            video.send(frame, address, now_sec)
 
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):

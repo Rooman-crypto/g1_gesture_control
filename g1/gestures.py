@@ -1,6 +1,7 @@
 """The 16 G1 arm gestures and what camera and player share."""
 
 TELEOP_PREFIX = "T "  # UDP messages starting with this carry arm angles (JSON)
+VIDEO_PREFIX = b"V "  # ... and these a JPEG of the camera window (for the dashboard)
 DEFAULT_PORT = 9870   # UDP port the player listens on
 DISCOVERY_PORT = 9871  # the player announces itself here, so the camera finds it
 BEACON = "G1_PLAYER"   # ... with this message, once a second, to the local network

@@ -20,6 +20,7 @@ from .teleop import LIMITS
 
 DEFAULT_PORT = 8080
 SPEED_RANGE = (0.2, 2.0)  # rad/s: what the speed slider may set
+VIDEO_GONE_SEC = 5.0  # the camera video stream ends after this long without a picture
 REMOTE_SEC = 1.0  # remote teleop counts as on while the page sent angles this recently
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
 
@@ -90,6 +91,8 @@ class Dashboard:
             self.send_json(req, self.state())
         elif path == "/api/history":
             self.send_json(req, self.monitor.recent())
+        elif path == "/camera.mjpg":
+            send_video(req)
         elif path == "/api/logs":
             self.send_json(req, list_logs())
         elif path.startswith("/logs/"):
@@ -114,7 +117,8 @@ class Dashboard:
             "remote": now - self.remote_last < REMOTE_SEC,
             "stall": self.monitor.stall.status(),
             "health": {"loop": self.monitor.loop.status(), "state": self.monitor.state_rate.status(),
-                       "camera": CAMERA["rate"].status()},
+                       "camera": CAMERA["rate"].status(), "video": CAMERA["video_rate"].status()},
+            "video_ago": None if CAMERA["jpeg_time"] is None else round(now - CAMERA["jpeg_time"], 1),
         }
 
     def control(self, c):
@@ -176,6 +180,28 @@ class Dashboard:
 
     def send_json(self, req, data):
         self.send(req, json.dumps(data).encode(), "application/json")
+
+
+def send_video(req):
+    """The camera window's pictures as they arrive (MJPEG: one HTTP answer that
+    keeps sending JPEGs; an <img> shows it as video). It ends when the page
+    goes away, or after VIDEO_GONE_SEC without a new picture."""
+    req.send_response(200)
+    req.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+    req.send_header("Cache-Control", "no-store")
+    req.end_headers()
+    sent, last_new = None, time.monotonic()
+    try:
+        while time.monotonic() - last_new < VIDEO_GONE_SEC:
+            jpg = CAMERA["jpeg"]
+            if jpg is not None and jpg is not sent:
+                req.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+                req.wfile.flush()
+                sent, last_new = jpg, time.monotonic()
+            time.sleep(0.02)
+    except OSError:  # the page was closed
+        pass
 
 
 def list_logs():

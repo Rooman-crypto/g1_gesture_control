@@ -23,6 +23,7 @@ python3 plot_log.py                # graphs of the newest log (needs matplotlib)
 python camera.py                   # show a gesture, the robot does it
 python camera.py teleop            # the robot copies your arms
 python camera.py --host 10.0.0.5   # only if the player isn't found by itself
+python camera.py --no-video        # don't show the camera window on the dashboard
 python hands.py                    # hand signs instead (list in g1/hands.py)
 ```
 

@@ -30,6 +30,7 @@ from g1.hands import HandFinder, classify_single_frame_pose, get_handedness
 from g1.landmarks import VIS_MIN, R_WRIST, L_WRIST
 from g1.teleop import Teleop, CALIB_PATH as TELEOP_CALIB_PATH
 from g1.teleop_calibration import TeleopCalibrator, describe
+from g1.video import VideoSender
 from g1.vision import open_camera, PoseFinder, draw_body, LatestFrame, put
 
 WINDOW = "g1_gesture_control"
@@ -52,6 +53,8 @@ def parse_args():
     parser.add_argument("--width", type=int, default=1920, help="camera image width")
     parser.add_argument("--height", type=int, default=1080, help="camera image height")
     parser.add_argument("--fps", type=int, default=60, help="camera frames per second")
+    parser.add_argument("--no-video", action="store_true",
+                        help="don't send the window's picture to the player (for its dashboard)")
     return parser.parse_args()
 
 
@@ -84,6 +87,7 @@ def main():
     teleop_mode = args.mode == "teleop"
     player = PlayerAddress(args.host, args.port)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    video = None if args.no_video else VideoSender(sock)
     print(f"Mode: {args.mode}")
 
     tele = Teleop(mirror_arms=args.mirror) if teleop_mode else None
@@ -187,6 +191,8 @@ def main():
         lines = [f"{player_text} | {info}", f"{status} | c = calibrate, f = fullscreen, q = quit"] + extra
         shown = draw_screen(frame, lm, f, raw, top_text, color, lines)
         cv2.imshow(WINDOW, shown)
+        if video is not None:
+            video.send(shown, address, now)
 
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):

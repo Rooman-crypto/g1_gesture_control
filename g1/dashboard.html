@@ -86,6 +86,7 @@
   #logs { grid-template-columns: 300px minmax(0, 1fr); }
   @media (max-width: 1000px) { #logs { grid-template-columns: 1fr; } }
   #loglist { list-style: none; margin: 0; padding: 0; max-height: 45vh; overflow-y: auto; }
+  #video { width: 100%; display: block; border-radius: 6px; background: #000; }
   canvas.figure { width: 100%; height: 320px; display: block; }
   #figtime { float: right; text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
   #loglist li { padding: 7px 8px; border-radius: 7px; cursor: pointer; }
@@ -143,6 +144,11 @@
     <div class="card wide"><div class="selbar"></div><canvas id="c-sel"></canvas></div>
   </section>
   <section class="side">
+    <div class="card">
+      <h2>Camera</h2>
+      <img id="video" alt="the camera window" hidden>
+      <div id="novideo" class="note">camera.py isn't sending pictures (or was started with --no-video).</div>
+    </div>
     <div class="card">
       <h2>Robot</h2>
       <canvas id="fig-live" class="figure"></canvas>
@@ -735,6 +741,8 @@ function fillHealth(h) {
   const cam = h.camera;
   rows.push(cam ? ["camera", cam.ago_ms > 2000 ? 0 : cam.rate ?? "…", cam.ago_ms > 2000 ? "–" : cam.worst_ms ?? "…", "", ago(cam), cam.ago_ms > 2000 ? "dim" : ""]
                 : ["camera", "–", "–", "", "nothing yet", "dim"]);
+  const vid = h.video;
+  if (vid && vid.ago_ms < 2000) rows.push(["camera video", vid.rate ?? "…", vid.worst_ms ?? "…", "", ago(vid), ""]);
   const pg = pageRate.report;
   rows.push(["page", pg ? pg.rate : "…", pg ? pg.worst_ms : "…", "", `${pageRate.lastMs} ms wait`, pg && pg.worst_ms > 1000 ? "warn" : ""]);
   const body = $("health");
@@ -754,8 +762,19 @@ function pageTick(waitMs) {  // one answer from the player
   }
 }
 
+let videoOn = false;
+function showVideo(st) {  // the camera window, while camera.py sends pictures
+  const fresh = st.video_ago != null && st.video_ago < 2;
+  if (fresh && !videoOn) $("video").src = "camera.mjpg?" + Date.now();
+  if (!fresh && videoOn) $("video").removeAttribute("src");  // closes the stream
+  videoOn = fresh;
+  $("video").hidden = !fresh;
+  $("novideo").hidden = fresh;
+}
+
 function show(st) {
   lastState = st;
+  showVideo(st);
   if (st.health) fillHealth(st.health);
   showControls(st);
   pill("activity", (st.paused ? "teleop paused · " : "") + activityText(st.activity) +
