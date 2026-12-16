@@ -24,7 +24,7 @@ from .battery import Battery
 from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
-from .sim_player import (SimArms, send, arm_kp, block_reason, KP, KD, NUM_MOTORS, ARM_START,
+from .sim_player import (SimArms, send, arm_kp, arm_dq, block_reason, KP, KD, NUM_MOTORS, ARM_START,
                          CONTROL_DT, MONITOR_EVERY)
 
 SELECT_BIT = 3       # the remote's SELECT button in wireless_remote (as in unitree_rl_gym)
@@ -121,7 +121,7 @@ def run_hanging(args):
             ramp = min(1.0, (now - start) / RAMP_SEC)
             arms = player.step(now, block_reason(monitor, player))
             kp = arm_kp([k * ramp for k in KP], monitor.stall.gains())
-            send(pub, cmd, crc, mode_machine, hold + list(arms), kp, KD)
+            send(pub, cmd, crc, mode_machine, hold + list(arms), kp, KD, arm_dq(player.speeds))
             ticks += 1
             if ticks % MONITOR_EVERY == 0:
                 monitor.tick(player.mode_text(), player.teleop.current_targets(), arms)

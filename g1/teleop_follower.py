@@ -12,6 +12,7 @@ from .teleop import LIMITS
 TELEOP_SPEED = 1.2    # rad/s: the fastest any arm joint may move (--speed changes it)
 FOLLOW_SEC = 0.3      # the arm covers ~63% of the remaining way in this time, so it
                       #   slows down smoothly near the target instead of stopping hard
+MAX_DQ = 3.0          # rad/s: the most joint speed we ever send along with a target
 REST_SPEED = 0.8      # rad/s: speed when going back to rest
 LOST_SEC = 0.5        # no angles for an arm for this long = tracking lost -> it goes to rest;
                       #   a shorter dropout (the camera missing an arm for a few frames)
@@ -109,3 +110,21 @@ class TeleopFollower:
                 event("teleop: stopped, arms at rest")
             return list(self.pose)
 
+
+
+class SpeedMeter:
+    """The speed the arm targets move at (rad/s per joint), sent to the motors
+    with the targets. Without it the motors' damping holds every move back, as
+    if the arm were told to stop at each target."""
+
+    def __init__(self):
+        self.prev = None
+        self.last = None
+
+    def update(self, pose, now):
+        dt = None if self.last is None else now - self.last
+        dq = [0.0] * len(pose)
+        if self.prev is not None and len(self.prev) == len(pose) and dt and dt > 0:
+            dq = [max(-MAX_DQ, min(MAX_DQ, (a - b) / dt)) for a, b in zip(pose, self.prev)]
+        self.prev, self.last = list(pose), now
+        return dq

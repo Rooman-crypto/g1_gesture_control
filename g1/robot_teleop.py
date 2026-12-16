@@ -21,7 +21,7 @@ from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
 from unitree_sdk2py.utils.crc import CRC
 
 from .events import event
-from .teleop_follower import TeleopFollower, TELEOP_SPEED
+from .teleop_follower import TeleopFollower, SpeedMeter, TELEOP_SPEED
 
 ARM_SDK_DT = 0.02           # 50 Hz, like Unitree's example
 WEIGHT_INDEX = 29           # motor_cmd[29].q = the weight (not a motor)
@@ -44,6 +44,7 @@ class RobotTeleop:
         self.waist = [0.0, 0.0, 0.0]
         self.warned = False
         self.last_arms = None  # the last arm angles sent
+        self.meter = SpeedMeter()  # how fast the arm targets move, sent with them
         self.gains = [1.0] * 14  # arm kp multipliers (stall guard: a stuck arm gets soft)
 
     def on_state(self, msg):
@@ -90,16 +91,18 @@ class RobotTeleop:
             if self.weight <= 0.0:
                 self.mode = "off"
                 event("teleop: the robot's controller has the arms again")
-        self.publish(arms)
+        self.publish(arms, self.meter.update(arms, now))
 
-    def publish(self, arms):
+    def publish(self, arms, speeds=None):
+        """speeds: how fast each arm target moves (rad/s), None = hold still."""
         self.last_arms = list(arms)  # for the log
         cmd = self.cmd
         cmd.motor_cmd[WEIGHT_INDEX].q = self.weight
-        for i, q in list(zip(WAIST, self.waist)) + list(enumerate(arms, ARM_START)):
+        dq = [0.0] * 3 + list(speeds or [0.0] * 14)
+        for n, (i, q) in enumerate(list(zip(WAIST, self.waist)) + list(enumerate(arms, ARM_START))):
             m = cmd.motor_cmd[i]
             m.q = q
-            m.dq = 0.0
+            m.dq = dq[n]
             m.tau = 0.0
             m.kp = KP * (self.gains[i - ARM_START] if i >= ARM_START else 1.0)
             m.kd = KD

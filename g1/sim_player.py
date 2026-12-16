@@ -16,7 +16,7 @@ from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
 from .sim_poses import REST_POSE
-from .teleop_follower import TeleopFollower, TELEOP_SPEED
+from .teleop_follower import TeleopFollower, SpeedMeter, TELEOP_SPEED
 
 NUM_MOTORS = 29
 ARM_START = 15          # motor index of left_shoulder_pitch; 15..28 are the arms
@@ -102,6 +102,8 @@ class SimArms:
         self.follower = self.teleop
         self.blocked = False  # teleop not allowed now (motors too hot, or paused)
         self.paused = False   # teleop paused (dashboard)
+        self.meter = SpeedMeter()
+        self.speeds = [0.0] * len(start_pose)  # how fast the arm targets move now
 
     def busy(self):
         return self.mover.busy()
@@ -133,6 +135,7 @@ class SimArms:
         else:
             pose = self.mover.step(now)
             self.teleop.take_over(pose)
+        self.speeds = self.meter.update(pose, now)
         return pose
 
 
@@ -182,7 +185,7 @@ def run_sim(args):
             monitor.loop.tick()
             arms = player.step(time.perf_counter(), block_reason(monitor, player))
             send(pub, cmd, crc, mode_machine, legs_and_waist + list(arms),
-                 arm_kp(KP, monitor.stall.gains()))
+                 arm_kp(KP, monitor.stall.gains()), dq=arm_dq(player.speeds))
             ticks += 1
             if ticks % MONITOR_EVERY == 0:
                 monitor.tick(player.mode_text(), player.teleop.current_targets(), arms)
@@ -204,15 +207,21 @@ def arm_kp(kp, gains):
     return list(kp[:ARM_START]) + [k * g for k, g in zip(kp[ARM_START:], gains)]
 
 
-def send(pub, cmd, crc, mode_machine, targets, kp=KP, kd=KD):
-    """One rt/lowcmd message: every motor to its target with stiffness kp, damping kd."""
+def arm_dq(speeds):
+    """Target joint speeds for all motors: the arms' speeds, 0 for legs and waist."""
+    return [0.0] * ARM_START + list(speeds)
+
+
+def send(pub, cmd, crc, mode_machine, targets, kp=KP, kd=KD, dq=None):
+    """One rt/lowcmd message: every motor to its target with stiffness kp, damping kd,
+    moving at speed dq (None = 0: hold still)."""
     cmd.mode_pr = 0  # PR mode: pitch/roll ankle control, as in the examples
     cmd.mode_machine = mode_machine
     for i in range(NUM_MOTORS):
         m = cmd.motor_cmd[i]
         m.mode = 1  # 1 = motor enabled
         m.q = targets[i]
-        m.dq = 0.0
+        m.dq = dq[i] if dq else 0.0
         m.tau = 0.0
         m.kp = kp[i]
         m.kd = kd[i]
