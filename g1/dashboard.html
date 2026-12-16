@@ -27,15 +27,33 @@
   .kind.robot { background: #3a2a14; color: #ffc27a; }
   .kind.hanging { background: #2f1f40; color: #d3a8ff; }
   .grow { flex: 1; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; padding: 14px 16px; }
-  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
-  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim);
+  /* panes: a 12-column grid, packed without gaps; each pane spans data-w columns, data-h rows */
+  .panes { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 40px;
+           grid-auto-flow: row dense; gap: 12px; padding: 12px 14px; }
+  @media (max-width: 800px) { .panes { grid-template-columns: 1fr; } .pane { grid-column: 1 / -1 !important; } }
+  .pane { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+          padding: 12px; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+  .pane.chartpane { padding: 6px 8px; overflow: hidden; }
+  .pane-tools { position: absolute; top: 6px; right: 8px; display: flex; gap: 3px; z-index: 3;
+                opacity: 0; transition: opacity .15s; }
+  .pane:hover .pane-tools, .pane.dragging .pane-tools { opacity: 1; }
+  .pane-tools button { background: #232a38; border: 1px solid #323a4b; color: var(--dim); border-radius: 5px;
+                       width: 22px; height: 22px; padding: 0; cursor: pointer; font-size: 13px; line-height: 1; }
+  .pane-tools button:hover { color: var(--text); }
+  .pane-tools .grip { cursor: grab; }
+  .pane-resize { position: absolute; right: 1px; bottom: 1px; width: 16px; height: 16px; cursor: nwse-resize; z-index: 3;
+                 opacity: .35; background: linear-gradient(135deg, transparent 55%, #8b93a5 55%, #8b93a5 62%,
+                 transparent 62%, transparent 72%, #8b93a5 72%, #8b93a5 79%, transparent 79%); }
+  .pane:hover .pane-resize { opacity: 1; }
+  .pane.dragging { outline: 2px dashed var(--blue); outline-offset: -2px; opacity: .75; }
+  body.dragging, body.dragging * { user-select: none; }
+  .menu { position: relative; }
+  .menubox { position: absolute; right: 0; top: 30px; z-index: 6; background: var(--card); border: 1px solid #323a4b;
+             border-radius: 8px; padding: 8px 10px; min-width: 220px; box-shadow: 0 8px 24px #0008; }
+  .menubox label { display: block; padding: 3px 0; white-space: nowrap; cursor: pointer; }
+  .menubox .btn { margin-top: 8px; width: 100%; }
+  .pane h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim);
              margin: 0 0 8px; font-weight: 600; }
-  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-content: start; }
-  @media (max-width: 700px) { .charts { grid-template-columns: 1fr; } }
-  .charts canvas { width: 100%; height: 210px; display: block; }
-  .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
   th, td { padding: 3px 6px; text-align: right; }
   th:first-child, td:first-child { text-align: left; }
@@ -46,7 +64,7 @@
   td.bad { color: var(--bad); font-weight: 700; }
   td.dim { color: #556; }
   table.health { font-size: 12px; white-space: nowrap; }
-  #events { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; font-size: 13px; }
+  #events { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 60px; overflow-y: auto; font-size: 13px; }
   #events li { padding: 4px 0; border-bottom: 1px solid var(--line); }
   #events li time, #logevents li time { color: var(--dim); margin-right: 8px; font-variant-numeric: tabular-nums; }
   li.ev-warn span { color: var(--warn); }
@@ -83,29 +101,24 @@
   .tabs button { background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 7px;
                  padding: 3px 12px; font: inherit; cursor: pointer; }
   .tabs button.on { background: #222836; color: var(--text); }
-  #logs { grid-template-columns: 300px minmax(0, 1fr); }
-  @media (max-width: 1000px) { #logs { grid-template-columns: 1fr; } }
-  #loglist { list-style: none; margin: 0; padding: 0; max-height: 45vh; overflow-y: auto; }
-  .leftcol { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-  .toprow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 14px; }
-  @media (max-width: 700px) { .toprow { grid-template-columns: 1fr; } }
-  #video { width: 100%; max-height: 62vh; object-fit: contain; display: block; border-radius: 6px; background: #000; }
-  .novideo { aspect-ratio: 16 / 9; max-height: 40vh; display: grid; place-items: center; text-align: center;
+  #loglist { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow-y: auto; }
+  #video { flex: 1; min-height: 0; width: 100%; object-fit: contain; display: block; border-radius: 6px; background: #000; }
+  .novideo { flex: 1; display: grid; place-items: center; text-align: center;
              padding: 12px; border-radius: 6px; background: #11151c; color: var(--dim); font-size: 13px; }
-  canvas.figure { width: 100%; height: 320px; display: block; }
-  .toprow canvas.figure { height: 360px; }
+  canvas.figure { flex: 1; min-height: 120px; width: 100%; display: block; }
   #figtime { float: right; text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
   #loglist li { padding: 7px 8px; border-radius: 7px; cursor: pointer; }
   #loglist li:hover { background: #1f2430; }
   #loglist li.on { background: #24304a; }
   #loglist .meta { color: var(--dim); font-size: 12px; }
-  .card h2 button { float: right; background: none; border: 1px solid var(--line); color: var(--dim);
+  .pane h2 button { float: right; background: none; border: 1px solid var(--line); color: var(--dim);
                     border-radius: 6px; font: 12px system-ui, sans-serif; padding: 1px 8px; cursor: pointer; }
-  #logsummary { margin-bottom: 14px; }
-  .plot { position: relative; }
+  .pane h2 { padding-right: 52px; }
+  #joints td { padding: 2px 6px; }
+  .plot { position: relative; flex: 1; min-height: 0; }
+  .plot canvas.chart { width: 100%; height: 100%; display: block; }
   .plot canvas.ov { position: absolute; left: 0; top: 0; pointer-events: none; }
   #logs .plot canvas:not(.ov) { cursor: crosshair; }
-  .charts .wide { grid-column: 1 / -1; }
   .selbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; font-size: 13px; }
   .selbar b { font-weight: 600; margin-right: 4px; }
   .selbar select { background: #11151c; border: 1px solid #323a4b; color: var(--text); border-radius: 6px;
@@ -137,115 +150,105 @@
   <span id="tilt" class="pill">tilt –</span>
   <span id="hottest" class="pill">hottest –</span>
   <span id="conn" class="pill">connecting…</span>
+  <span class="menu"><button id="panels-btn" class="btn">Panels ▾</button><div id="panels" class="menubox" hidden></div></span>
 </header>
 
-<main id="live">
-  <div class="leftcol">
-  <section class="toprow">
-    <div class="card">
-      <h2>Camera</h2>
-      <img id="video" alt="the camera window" hidden>
-      <div id="novideo" class="novideo">camera.py isn't sending pictures (or was started with --no-video).</div>
-    </div>
-    <div class="card">
-      <h2>Robot</h2>
-      <canvas id="fig-live" class="figure"></canvas>
-      <div class="note">Joint colour = temperature; dashed arms = what the player commands. Hover a graph to see that moment.</div>
-    </div>
+<main id="live" class="panes">
+  <section class="pane" data-id="camera" data-title="Camera" data-w="5" data-h="7">
+    <h2>Camera</h2>
+    <img id="video" alt="the camera window" hidden>
+    <div id="novideo" class="novideo">camera.py isn't sending pictures (or was started with --no-video).</div>
   </section>
-  <section class="charts">
-    <div class="card"><canvas id="c-left"></canvas></div>
-    <div class="card"><canvas id="c-right"></canvas></div>
-    <div class="card"><canvas id="c-legs"></canvas></div>
-    <div class="card"><canvas id="c-tilt"></canvas></div>
-    <div class="card"><canvas id="c-torque"></canvas></div>
-    <div class="card"><canvas id="c-temp"></canvas></div>
-    <div class="card wide"><div class="selbar"></div><canvas id="c-sel"></canvas></div>
+  <section class="pane" data-id="robot" data-title="Robot figure" data-w="3" data-h="7">
+    <h2>Robot</h2>
+    <canvas id="fig-live" class="figure"></canvas>
+    <div class="note">Joint colour = temperature; dashed arms = commanded. Hover a graph to see that moment.</div>
   </section>
-  </div>
-  <section class="side">
-    <div class="card">
-      <h2>Controls</h2>
-      <button id="damp" class="btn danger" hidden>DAMPING MODE (stop)</button>
-      <div id="stuck" class="stuck" hidden>
-        <span id="stucktext"></span>
-        <button id="stiffen" class="btn">Stiffen again</button>
-      </div>
-      <div class="ctlrow" style="margin-top: 10px">
-        <button id="pause" class="btn">Pause teleop</button>
-        <label>speed <input id="speed" type="range" step="0.1"> <span id="speedv"></span> rad/s</label>
-      </div>
-      <div id="gestures"></div>
-      <div id="ctlmsg" class="note"></div>
+  <section class="pane" data-id="controls" data-title="Controls" data-w="4" data-h="7">
+    <h2>Controls</h2>
+    <button id="damp" class="btn danger" hidden>DAMPING MODE (stop)</button>
+    <div id="stuck" class="stuck" hidden>
+      <span id="stucktext"></span>
+      <button id="stiffen" class="btn">Stiffen again</button>
     </div>
-    <div class="card">
-      <h2>Remote teleop</h2>
-      <div class="ctlrow">
-        <button id="remote" class="btn">Start remote teleop</button>
-        <button id="remote-back" class="btn" title="the sliders back to where the arms were at the start">Sliders back</button>
-      </div>
-      <div class="arms">
-        <div id="arm-L"><label class="use"><input type="checkbox" id="use-L" checked> left arm</label></div>
-        <div id="arm-R"><label class="use"><input type="checkbox" id="use-R" checked> right arm</label></div>
-      </div>
-      <div id="remotemsg" class="note">The arms follow the sliders at the teleop speed. Stop, or close this
-        page: they go back to rest. An unticked arm goes back to rest. Not while camera.py teleop runs.</div>
+    <div class="ctlrow" style="margin-top: 10px">
+      <button id="pause" class="btn">Pause teleop</button>
+      <label>speed <input id="speed" type="range" step="0.1"> <span id="speedv"></span> rad/s</label>
     </div>
-    <div class="card">
-      <h2>Events</h2>
-      <form id="noteform" class="notebox">
-        <input id="note" maxlength="200" placeholder="a note for the log (what you are trying, what happened)">
-        <button class="btn">Add</button>
-      </form>
-      <ul id="events"><li class="none">none</li></ul>
-      <div class="note">Also in the log, and on the graphs: yellow line = warning, blue line = note, small tick at the top = the rest.</div>
+    <div id="gestures"></div>
+    <div id="ctlmsg" class="note"></div>
+  </section>
+  <section class="pane chartpane" data-id="left" data-title="Graph: left arm" data-w="4" data-h="5"><canvas id="c-left" class="chart"></canvas></section>
+  <section class="pane chartpane" data-id="right" data-title="Graph: right arm" data-w="4" data-h="5"><canvas id="c-right" class="chart"></canvas></section>
+  <section class="pane" data-id="joints" data-title="Joints" data-w="4" data-h="17">
+    <h2>Joints</h2>
+    <table>
+      <thead><tr><th>joint</th><th>angle °</th><th>target °</th><th>torque Nm</th><th>temp °C</th></tr></thead>
+      <tbody id="joints"></tbody>
+    </table>
+    <div class="note">Target: what the player commands (arms). Errors show as ⚠ after the name.
+      Click a joint to graph it.</div>
+  </section>
+  <section class="pane chartpane" data-id="legs" data-title="Graph: legs" data-w="4" data-h="5"><canvas id="c-legs" class="chart"></canvas></section>
+  <section class="pane chartpane" data-id="tilt" data-title="Graph: body tilt" data-w="4" data-h="5"><canvas id="c-tilt" class="chart"></canvas></section>
+  <section class="pane chartpane" data-id="torque" data-title="Graph: arm torque" data-w="4" data-h="5"><canvas id="c-torque" class="chart"></canvas></section>
+  <section class="pane chartpane" data-id="temp" data-title="Graph: hottest motors" data-w="4" data-h="5"><canvas id="c-temp" class="chart"></canvas></section>
+  <section class="pane chartpane" data-id="sel" data-title="Graph: selected joints" data-w="8" data-h="6"><div class="selbar"></div><canvas id="c-sel" class="chart"></canvas></section>
+  <section class="pane" data-id="remote" data-title="Remote teleop" data-w="4" data-h="8">
+    <h2>Remote teleop</h2>
+    <div class="ctlrow">
+      <button id="remote" class="btn">Start remote teleop</button>
+      <button id="remote-back" class="btn" title="the sliders back to where the arms were at the start">Sliders back</button>
     </div>
-    <div class="card">
-      <h2>Loop health</h2>
-      <table class="health">
-        <thead><tr><th></th><th>per s</th><th>worst ms</th><th>late</th><th>last</th></tr></thead>
-        <tbody id="health"></tbody>
-      </table>
-      <div class="note">Control loop: the player's commands, 500/s (sim, hanging) or 50/s (standing);
-        worst = the longest gap between two ticks in the last second; late = gaps over 2 periods
-        in the last second (since the start). Page: how long this page waits for the player.</div>
+    <div class="arms">
+      <div id="arm-L"><label class="use"><input type="checkbox" id="use-L" checked> left arm</label></div>
+      <div id="arm-R"><label class="use"><input type="checkbox" id="use-R" checked> right arm</label></div>
     </div>
-    <div class="card">
-      <h2>Joints</h2>
-      <table>
-        <thead><tr><th>joint</th><th>angle °</th><th>target °</th><th>torque Nm</th><th>temp °C</th></tr></thead>
-        <tbody id="joints"></tbody>
-      </table>
-      <div class="note">Target: what the player commands (arms). Errors show as ⚠ after the name.</div>
-    </div>
+    <div id="remotemsg" class="note">The arms follow the sliders at the teleop speed. Stop, or close this
+      page: they go back to rest. An unticked arm goes back to rest. Not while camera.py teleop runs.</div>
+  </section>
+  <section class="pane" data-id="events" data-title="Events" data-w="4" data-h="7">
+    <h2>Events</h2>
+    <form id="noteform" class="notebox">
+      <input id="note" maxlength="200" placeholder="a note for the log (what you are trying, what happened)">
+      <button class="btn">Add</button>
+    </form>
+    <ul id="events"><li class="none">none</li></ul>
+    <div class="note">Also in the log, and on the graphs: yellow line = warning, blue line = note, small tick at the top = the rest.</div>
+  </section>
+  <section class="pane" data-id="health" data-title="Loop health" data-w="4" data-h="5">
+    <h2>Loop health</h2>
+    <table class="health">
+      <thead><tr><th></th><th>per s</th><th>worst ms</th><th>late</th><th>last</th></tr></thead>
+      <tbody id="health"></tbody>
+    </table>
+    <div class="note">Control loop: the player's commands, 500/s (sim, hanging) or 50/s (standing);
+      worst = the longest gap between two ticks in the last second; late = gaps over 2 periods
+      in the last second (since the start). Page: how long this page waits for the player.</div>
   </section>
 </main>
 
-<main id="logs" hidden>
-  <section class="side">
-    <div class="card">
-      <h2>Logs <button id="refresh">refresh</button></h2>
-      <ul id="loglist"></ul>
-    </div>
-    <div class="card">
-      <h2>Robot <span id="figtime"></span></h2>
-      <canvas id="fig-log" class="figure"></canvas>
-      <div class="note">At the time under the mouse on the graphs (or the end).</div>
-    </div>
+<main id="logs" class="panes" hidden>
+  <section class="pane" data-id="loglist" data-title="Log list" data-w="3" data-h="8">
+    <h2>Logs <button id="refresh">refresh</button></h2>
+    <ul id="loglist"></ul>
   </section>
-  <section>
-    <div id="logsummary" class="card">Pick a log on the left.</div>
-    <div class="charts">
-      <div class="card"><canvas id="g-left"></canvas></div>
-      <div class="card"><canvas id="g-right"></canvas></div>
-      <div class="card"><canvas id="g-legs"></canvas></div>
-      <div class="card"><canvas id="g-tilt"></canvas></div>
-      <div class="card"><canvas id="g-torque"></canvas></div>
-      <div class="card"><canvas id="g-temp"></canvas></div>
-      <div class="card wide"><div class="selbar"></div><canvas id="g-sel"></canvas></div>
-    </div>
+  <section class="pane" data-id="summary" data-title="Summary and events" data-w="9" data-h="3">
+    <div id="logsummary">Pick a log on the left.</div>
     <div id="zoomnote" class="note"></div>
   </section>
+  <section class="pane chartpane" data-id="left" data-title="Graph: left arm" data-w="3" data-h="5"><canvas id="g-left" class="chart"></canvas></section>
+  <section class="pane chartpane" data-id="right" data-title="Graph: right arm" data-w="3" data-h="5"><canvas id="g-right" class="chart"></canvas></section>
+  <section class="pane chartpane" data-id="legs" data-title="Graph: legs" data-w="3" data-h="5"><canvas id="g-legs" class="chart"></canvas></section>
+  <section class="pane" data-id="robot" data-title="Robot figure" data-w="3" data-h="8">
+    <h2>Robot <span id="figtime"></span></h2>
+    <canvas id="fig-log" class="figure"></canvas>
+    <div class="note">At the time under the mouse on the graphs (or the end).</div>
+  </section>
+  <section class="pane chartpane" data-id="tilt" data-title="Graph: body tilt" data-w="3" data-h="5"><canvas id="g-tilt" class="chart"></canvas></section>
+  <section class="pane chartpane" data-id="torque" data-title="Graph: arm torque" data-w="3" data-h="5"><canvas id="g-torque" class="chart"></canvas></section>
+  <section class="pane chartpane" data-id="temp" data-title="Graph: hottest motors" data-w="3" data-h="5"><canvas id="g-temp" class="chart"></canvas></section>
+  <section class="pane chartpane" data-id="sel" data-title="Graph: selected joints" data-w="9" data-h="6"><div class="selbar"></div><canvas id="g-sel" class="chart"></canvas></section>
 </main>
 
 <div id="tip" hidden></div>
@@ -279,6 +282,7 @@ const MARK_COLORS = { info: "rgba(160,170,190,0.7)", warn: "rgba(229,184,67,0.8)
 function drawChart(canvas, title, series, t0, t1, spans, marks) {
   const dpr = window.devicePixelRatio || 1;
   const W = canvas.clientWidth, H = canvas.clientHeight;
+  if (!W || !H) { canvas.chart = null; return; }  // its pane is hidden
   if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   }
@@ -581,6 +585,7 @@ function tempColor(t) {
 }
 function drawFigure(canvas, row) {
   const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
+  if (!W || !H) return;  // its pane is hidden
   if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   }
@@ -673,7 +678,119 @@ function setupChart(cv) {
   });
   cv.addEventListener("dblclick", () => zoomLog());
 }
-document.querySelectorAll(".charts canvas").forEach(setupChart);
+document.querySelectorAll("canvas.chart").forEach(setupChart);
+
+// ---------- panes: move (grip), resize (corner), hide (×); the layout is kept in this browser ----------
+const ROW_PX = 40, GAP_PX = 12, COLS = 12;
+function panesOf(main) { return [...main.children].filter(p => p.classList.contains("pane")); }
+function setSpan(p, w, h) {
+  p.dataset.w = w; p.dataset.h = h;
+  p.style.gridColumn = `span ${w}`; p.style.gridRow = `span ${h}`;
+}
+function saveLayout(main) {
+  const panes = panesOf(main);
+  localStorage.setItem("g1-layout-" + main.id, JSON.stringify({
+    order: panes.map(p => p.dataset.id),
+    hidden: panes.filter(p => p.hidden).map(p => p.dataset.id),
+    size: Object.fromEntries(panes.map(p => [p.dataset.id, [+p.dataset.w, +p.dataset.h]])),
+  }));
+}
+function applyLayout(main, saved) {
+  const panes = panesOf(main), byId = Object.fromEntries(panes.map(p => [p.dataset.id, p]));
+  const order = saved ? saved.order.filter(id => byId[id]) : [];
+  panes.forEach(p => { if (!order.includes(p.dataset.id)) order.splice(+p.dataset.home, 0, p.dataset.id); });
+  for (const id of order) main.appendChild(byId[id]);
+  for (const p of panes) {
+    const size = saved && saved.size[p.dataset.id];
+    setSpan(p, size ? size[0] : +p.dataset.dw, size ? size[1] : +p.dataset.dh);
+    p.hidden = !!saved && saved.hidden.includes(p.dataset.id);
+  }
+}
+function setupPanes(main) {
+  panesOf(main).forEach((p, i) => {
+    Object.assign(p.dataset, { dw: p.dataset.w, dh: p.dataset.h, home: i });  // the defaults
+    const tools = document.createElement("div");
+    tools.className = "pane-tools";
+    tools.innerHTML = '<button class="grip" title="drag to move">⠿</button><button title="hide (Panels ▾ shows it again)">×</button>';
+    tools.lastChild.onclick = () => { p.hidden = true; saveLayout(main); };
+    const corner = document.createElement("div");
+    corner.className = "pane-resize"; corner.title = "drag to resize";
+    p.append(tools, corner);
+    dragOn(tools.firstChild, (e, start) => {  // move: put the pane before/after the one under the mouse
+      const over = document.elementFromPoint(e.clientX, e.clientY);
+      const target = over && over.closest(".pane");
+      if (!target || target === p || target.parentNode !== main) return;
+      const r = target.getBoundingClientRect();
+      const before = e.clientX < r.left + r.width / 2;
+      if (before && p.nextSibling !== target) main.insertBefore(p, target);
+      if (!before && target.nextSibling !== p) main.insertBefore(p, target.nextSibling);
+    }, () => p.classList.add("dragging"), () => { p.classList.remove("dragging"); saveLayout(main); });
+    let w0, h0;
+    dragOn(corner, (e, start) => {  // resize, in whole grid cells
+      const colPx = (main.clientWidth - 28 - (COLS - 1) * GAP_PX) / COLS;
+      const w = Math.max(2, Math.min(COLS, w0 + Math.round((e.clientX - start.x) / (colPx + GAP_PX))));
+      const h = Math.max(2, Math.min(40, h0 + Math.round((e.clientY - start.y) / (ROW_PX + GAP_PX))));
+      if (w !== +p.dataset.w || h !== +p.dataset.h) setSpan(p, w, h);
+    }, () => { w0 = +p.dataset.w; h0 = +p.dataset.h; }, () => saveLayout(main));
+  });
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("g1-layout-" + main.id)); } catch (e) { saved = null; }
+  applyLayout(main, saved);
+  new ResizeObserver(redrawSoon).observe(main);
+  panesOf(main).forEach(p => new ResizeObserver(redrawSoon).observe(p));
+}
+function dragOn(handle, move, begin, end) {  // pointer drag with the pointer captured
+  handle.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    const start = { x: e.clientX, y: e.clientY };
+    try { handle.setPointerCapture(e.pointerId); } catch (err) { /* not a real pointer */ }
+    document.body.classList.add("dragging");
+    begin();
+    const onMove = ev => move(ev, start);
+    const onUp = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      document.body.classList.remove("dragging");
+      end();
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  });
+}
+let redrawQueued = false;
+function redrawSoon() {  // a pane changed size: redraw once, at the next frame
+  if (redrawQueued) return;
+  redrawQueued = true;
+  requestAnimationFrame(() => {
+    redrawQueued = false;
+    dirty = true;
+    if (!$("logs").hidden) drawLog();
+    showFigures();
+  });
+}
+function showPanelsMenu() {
+  const box = $("panels"), main = $("live").hidden ? $("logs") : $("live");
+  box.innerHTML = "";
+  for (const p of panesOf(main)) {
+    const label = document.createElement("label");
+    label.innerHTML = "<input type='checkbox'> ";
+    label.append(p.dataset.title);
+    label.firstChild.checked = !p.hidden;
+    label.firstChild.onchange = () => { p.hidden = !label.firstChild.checked; saveLayout(main); redrawSoon(); };
+    box.appendChild(label);
+  }
+  const reset = document.createElement("button");
+  reset.className = "btn"; reset.textContent = "Reset this layout";
+  reset.onclick = () => { localStorage.removeItem("g1-layout-" + main.id); applyLayout(main, null); showPanelsMenu(); redrawSoon(); };
+  box.appendChild(reset);
+  box.hidden = false;
+}
+$("panels-btn").onclick = e => { e.stopPropagation(); $("panels").hidden ? showPanelsMenu() : ($("panels").hidden = true); };
+document.addEventListener("click", e => { if (!e.target.closest(".menu")) $("panels").hidden = true; });
+setupPanes($("live"));
+setupPanes($("logs"));
 window.addEventListener("mouseup", e => {  // the end of a drag, wherever the mouse is
   if (!drag) return;
   const d = drag; drag = null;
