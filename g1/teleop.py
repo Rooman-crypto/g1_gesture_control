@@ -65,9 +65,12 @@ ROBOT_UPPER = 0.185
 ROBOT_FORE = 0.14
 ROBOT_SHOULDER_Y = 0.138  # shoulder joints from the middle of the chest, sideways
 
-BONE_GROW_SEC = 1.0       # a learned arm part length grows to a longer measurement this fast
+BONE_GROW_SEC = 3.0       # a learned arm part length grows to a longer measurement this fast
 BONE_FORGET = 0.02        # ... and shrinks by this much per second (a new person in view)
 DEPTH_SIGN_M = 0.02       # MediaPipe depth differences below this: unsure if towards or away
+DEPTH_MARGIN = 0.06       # an arm part looking at least 94% of its length across the
+                          #   picture counts as flat to the camera: a slightly too long
+                          #   learned length would otherwise bend a straight arm
 
 # Smoothing adapts to how fast you move (a "One Euro" filter): a still arm is
 # filtered hard (no jitter), a fast one hardly at all (no lag).
@@ -271,8 +274,11 @@ class Teleop:
     def _fix_depth(self, side, pts, sh, el, wr, dt):
         """Correct the elbow's and wrist's depth (in place) from the arm lengths."""
         for part, a, b in (("upper", sh, el), ("fore", el, wr)):
-            seen = math.dist(pts[a], pts[b])
-            self.bones[side, part] = learn_length(self.bones.get((side, part)), seen, dt)
+            known = self.bones.get((side, part))
+            if known is None:  # first sight: MediaPipe's own 3D guess
+                known = math.dist(pts[a], pts[b])
+            seen = math.hypot(pts[b][0] - pts[a][0], pts[b][1] - pts[a][1])  # across the picture
+            self.bones[side, part] = learn_length(known, seen, dt)
         old_elbow = pts[el]
         pts[el] = depth_from_length(pts[sh], pts[el], self.bones[side, "upper"])
         # the wrist moves with the corrected elbow, then gets its own depth
@@ -295,11 +301,9 @@ class Teleop:
 
 
 def learn_length(known, seen, dt):
-    """An arm part's length: grows quickly to a longer measurement (seen across
-    the picture, it is measured best), forgets slowly. MediaPipe's own depth
-    guess only ever makes a part look shorter."""
-    if known is None:
-        return seen
+    """An arm part's length: grows quickly to a longer measurement, forgets
+    slowly. Measured across the picture only (MediaPipe's depth guess is too
+    noisy): the longest it looks there is its length, seen flat to the camera."""
     if seen > known:
         return known + (1.0 - math.exp(-dt / BONE_GROW_SEC)) * (seen - known)
     return known * (1.0 - BONE_FORGET * dt)
@@ -308,9 +312,12 @@ def learn_length(known, seen, dt):
 def depth_from_length(a, b, length):
     """Point b, with its depth (MediaPipe z) set so that it is `length` from a.
     How far it reaches across the picture (x, y) is trusted; towards or away
-    comes from MediaPipe's own guess, softly when that guess is close to 0."""
+    comes from MediaPipe's own guess, softly when that guess is close to 0.
+    An arm part looking (almost) full length across the picture gets no depth:
+    MediaPipe's depth noise would bend a straight arm."""
     dx, dy, dz = sub(b, a)
-    reach = math.sqrt(max(0.0, length * length - dx * dx - dy * dy))
+    sure = length * (1.0 - DEPTH_MARGIN)
+    reach = math.sqrt(max(0.0, sure * sure - dx * dx - dy * dy))
     return (b[0], b[1], a[2] + reach * math.tanh(dz / DEPTH_SIGN_M))
 
 

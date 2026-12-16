@@ -100,7 +100,7 @@ class HandModeTest(unittest.TestCase):
         tele = Teleop()
         tele.calib = None
         t = 0.0
-        for _ in range(60):
+        for _ in range(300):
             world = person(side_out)
             tele.update(world, world, t)
             t += 1 / 30
@@ -108,7 +108,27 @@ class HandModeTest(unittest.TestCase):
         world = person(forward, depth=0.4)
         out = tele.update(world, world, t)
         for side in "LR":
-            self.assertAlmostEqual(out[side][3], math.pi / 4, delta=0.08)  # bent 45 deg
+            # bent 45 deg; a little less is fine (straight arms are kept straight)
+            self.assertAlmostEqual(out[side][3], math.pi / 4, delta=0.12)
+
+    def test_straight_arms_stay_straight_with_noisy_camera(self):
+        # Arms hanging straight, the camera's guesses a little off every frame:
+        # learned lengths a bit too long, depth noise. Elbows must stay straight.
+        rnd = random.Random(7)
+        down = dict(BODY)
+        down.update({L_ELBOW: (0.0, 0.18, 1.1), R_ELBOW: (0.0, -0.18, 1.1),
+                     L_WRIST: (0.0, 0.18, 0.82), R_WRIST: (0.0, -0.18, 0.82)})
+        tele = Teleop()
+        tele.calib = None
+        t, out = 0.0, None
+        for _ in range(150):
+            noisy = {i: (f + rnd.gauss(0, 0.03), l + rnd.gauss(0, 0.006), u + rnd.gauss(0, 0.006))
+                     for i, (f, l, u) in down.items()}
+            world = person(noisy)
+            out = tele.update(world, world, t)
+            t += 1 / 30
+        for side in "LR":
+            self.assertGreater(out[side][3], math.pi / 2 - 0.2)  # bent less than ~11 deg
 
     def test_shape_mode_is_unchanged_by_the_flag(self):
         pts = dict(BODY)
