@@ -111,6 +111,22 @@ class PolicyLegsTest(unittest.TestCase):
         self.assertEqual(legs.turn(10.3), 0.6)
         self.assertEqual(legs.turn(10.6), 0.0)  # the page stopped sending it
 
+    def test_turn_command_changes_are_logged(self):
+        from unittest import mock
+        p = FakePolicy()
+        legs = PolicyLegs(p, [0.0] * 29, self.DT)
+        self.run_ticks(legs, int(STAND_UP_SEC / self.DT) + 1)
+        with mock.patch("g1.policy_legs.event") as ev:
+            legs.set_turn(0.4, 100.0)
+            self.run_ticks(legs, 50, t0=100.0)    # turning: logged once
+            legs.set_turn(0.45, 100.1)
+            self.run_ticks(legs, 50, t0=100.1)    # a small change: not logged
+            self.run_ticks(legs, 500, t0=101.0)   # the page stopped sending: stop logged
+        texts = [c.args[0] for c in ev.call_args_list]
+        self.assertEqual(len(texts), 2, texts)
+        self.assertIn("+0.40", texts[0])
+        self.assertIn("stop", texts[1])
+
     def test_shows_how_fast_it_really_turns(self):
         legs = PolicyLegs(FakePolicy(), [0.0] * 29, self.DT)
         for i in range(500):  # 1 s turning left at 0.4 rad/s

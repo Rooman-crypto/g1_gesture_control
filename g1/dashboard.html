@@ -1149,7 +1149,10 @@ function buildTurn() {
   $("policystart").onclick = () => control({ do: "policy", on: true });
   $("policystop").onclick = () => control({ do: "policy", on: false });
   let timer = null;
-  const value = () => -(+tu.value);  // slider left = turn left = + rad/s
+  const value = () => {  // slider left = turn left = + rad/s; 0 exactly near the middle
+    const v = -(+tu.value);
+    return Math.abs(v) < 0.01 ? 0 : v;
+  };
   const sendTurn = () => post({ do: "turn", value: value() }).catch(() => {});
   const update = () => {
     $("turnv").textContent = value().toFixed(2);

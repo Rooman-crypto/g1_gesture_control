@@ -38,6 +38,7 @@ ROBOT_TILT = 20.0    # degrees: the real robot tilting more = stop
 ROBOT_TURN_MAX = 0.3  # rad/s: the real robot turns at most this fast (half of training's)
 MAX_JOINT_SPEED = 20.0  # rad/s: a leg or waist joint faster than this = stop
 TURN_SEC = 0.5       # s: a turn from the dashboard counts this long (the page resends it)
+TURN_LOG_STEP = 0.1  # rad/s: the turn command is logged (an event) when it changes this much
 YAW_SMOOTH = 0.01    # per control tick: how fast the shown turning speed follows the gyro (~0.2 s)
 LIMIT_MARGIN = 0.02  # rad: targets stay this far inside the joint limits
 
@@ -76,6 +77,7 @@ class PolicyLegs:
         self.lock = threading.Lock()
         self.turn_value, self.turn_time = 0.0, -1e9
         self.request = None  # "start" or "stop", from another thread
+        self.logged_turn = 0.0  # the turn command last written to the log
         self.trip = None     # robot: why the guards stopped it (the player then damps and ends)
         self.tilt = 0.0
         self.yaw_rate = 0.0  # rad/s: how fast the body really turns (pelvis gyro, smoothed)
@@ -134,6 +136,12 @@ class PolicyLegs:
             self.state, self.ticks = "fallen", 0
             event(f"[policy] {reason}: legs soft. Lift it upright to restart.", "warn")
 
+    def _log_turn(self, turn):
+        """An event (in the log too) when the turn command changes, starts or stops."""
+        if abs(turn - self.logged_turn) >= TURN_LOG_STEP or (turn == 0) != (self.logged_turn == 0):
+            self.logged_turn = turn
+            event(f"[policy] turn command {turn:+.2f} rad/s" + (" (stop)" if turn == 0 else ""))
+
     def step(self, now, gyro, quat, q, dq, arm_targets):
         """One control tick: (targets, kp, kd) for the 15 leg and waist motors.
         gyro, quat: the pelvis IMU (quat w, x, y, z); q, dq: the 29 joints;
@@ -183,7 +191,9 @@ class PolicyLegs:
                     event("[policy] the policy has the legs now")
         elif self.state == "policy":
             if self.ticks % self.every == 0:
-                targets = self.policy.step(gyro, quat, self.turn(now), arm_targets, q, dq)
+                turn = self.turn(now)
+                self._log_turn(turn)
+                targets = self.policy.step(gyro, quat, turn, arm_targets, q, dq)
                 if not all(math.isfinite(t) for t in targets):
                     self._stop("the policy's output isn't a number")
                     return list(q[:NUM_ACTIONS]), [0.0] * NUM_ACTIONS, kd
