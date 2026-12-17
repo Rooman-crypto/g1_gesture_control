@@ -26,11 +26,13 @@ PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html"
 
 
 class Dashboard:
-    def __init__(self, kind, monitor, arms, port=DEFAULT_PORT, damp=None):
+    def __init__(self, kind, monitor, arms, port=DEFAULT_PORT, damp=None, legs=None):
         """kind: 'sim', 'robot' or 'hanging'. arms: the player's arms object
         (mode_text(), available, play(), paused, follower). damp: call it to
-        switch the robot to damping mode (hanging mode), or None."""
+        switch the robot to damping mode (hanging mode), or None. legs: the
+        sim's policy legs (set_turn(), status()) with --policy, or None."""
         self.kind = kind
+        self.legs = legs
         self.monitor = monitor
         self.arms = arms
         self.port = port
@@ -86,6 +88,7 @@ class Dashboard:
                 "temp_warn": TEMP_WARN, "temp_stop": TEMP_STOP, "volt_warn": VOLT_WARN,
                 "gestures": self.arms.available, "can_damp": self.damp is not None,
                 "speed_range": SPEED_RANGE, "limits": LIMITS,
+                "policy": self.legs is not None,
             })
         elif path == "/api/state":
             self.send_json(req, self.state())
@@ -119,6 +122,7 @@ class Dashboard:
             "health": {"loop": self.monitor.loop.status(), "state": self.monitor.state_rate.status(),
                        "camera": CAMERA["rate"].status(), "video": CAMERA["video_rate"].status()},
             "video_ago": None if CAMERA["jpeg_time"] is None else round(now - CAMERA["jpeg_time"], 1),
+            "legs": None if self.legs is None else self.legs.status(time.perf_counter()),
         }
 
     def control(self, c):
@@ -126,6 +130,11 @@ class Dashboard:
         do = c.get("do")
         if do == "teleop":
             return self.remote_teleop(c)
+        if do == "turn":  # sent ~10 times a second while the turn slider is held: no event
+            if self.legs is None:
+                return {"ok": False, "message": "no policy: start the player with --policy"}
+            value = self.legs.set_turn(c.get("value", 0.0), time.perf_counter())
+            return {"ok": True, "message": f"turning {value:+.2f} rad/s"}
         if do == "play":
             name = str(c.get("name", ""))
             if name not in self.arms.available:

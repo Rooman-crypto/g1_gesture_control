@@ -18,6 +18,12 @@ in its terminal too ('list' shows them). Sim and hanging: teleop only.
               goes where yours is (newer, less tested). Default: the robot
               copies your arm's shape.
 
+    python3 player.py --sim --policy policy.onnx
+              SIM ONLY: a trained policy (unitree_rl_mjlab, task
+              Unitree-G1-Teleop-Flat) balances the legs and the waist while
+              teleop moves the arms; turn on the spot with the dashboard's
+              turn slider. Needs: pip install onnxruntime numpy
+
 Every run is logged to logs/ (joints, torques, temperatures, tilt), with a
 status line every few seconds and a summary at the end. The dashboard
 (a web page, the link is printed at the start) shows it all live.
@@ -51,6 +57,8 @@ def main():
     parser.add_argument("--hand", action="store_true",
                         help="teleop: camera.py reads your arm in hand mode (the robot's hand "
                              "goes where yours is; with depth from your arm lengths)")
+    parser.add_argument("--policy", metavar="FILE.onnx",
+                        help="SIM ONLY: a trained policy balances the legs and the waist")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
     parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port to listen on")
@@ -64,6 +72,8 @@ def main():
         parser.error("--sim or --robot, not both")
     if args.sim and args.hanging:
         parser.error("--hanging is for the real robot")
+    if args.policy and (args.robot or args.hanging):
+        parser.error("--policy is for the sim only (not tried on the real robot yet)")
     if args.domain == 0 and not args.robot:
         parser.error("domain 0 is the real robot - use --robot IFACE instead")
     try:
@@ -74,6 +84,9 @@ def main():
                 print(found)
                 return
             if kind == "robot":
+                if args.policy:
+                    print(f"Found the REAL ROBOT's network on {found}, but --policy is for the sim only.")
+                    return
                 args.robot = found
                 print(f"Found the REAL ROBOT's network on {found}.")
             elif args.hanging:

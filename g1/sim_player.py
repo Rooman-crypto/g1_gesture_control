@@ -45,10 +45,10 @@ class ArmMover:
     """Moves the arms smoothly to a pose: at the start (to rest) and when teleop
     is stopped (too hot, paused)."""
 
-    def __init__(self, start_pose):
+    def __init__(self, start_pose, rest=REST_POSE):
         self.lock = threading.Lock()
         self.pose = list(start_pose)  # current arm target (14 values)
-        self.target = list(REST_POSE)
+        self.target = list(rest)
         self.from_pose = list(start_pose)
         self.seconds = START_SECONDS
         self.start = None
@@ -95,9 +95,10 @@ class SimArms:
     arrive (camera.py teleop, or the dashboard), otherwise at rest. Teleop
     only: Unitree's premade gestures play only on the standing robot."""
 
-    def __init__(self, start_pose, speed=TELEOP_SPEED):
-        self.mover = ArmMover(start_pose)
-        self.teleop = TeleopFollower(start_pose, CONTROL_DT, speed)
+    def __init__(self, start_pose, speed=TELEOP_SPEED, rest=REST_POSE):
+        self.rest = list(rest)  # where the arms go when nobody moves them (14 values)
+        self.mover = ArmMover(start_pose, rest)
+        self.teleop = TeleopFollower(start_pose, CONTROL_DT, speed, rest)
         self.available = []  # no gestures here
         self.follower = self.teleop
         self.blocked = False  # teleop not allowed now (motors too hot, or paused)
@@ -128,7 +129,7 @@ class SimArms:
         elif not self.blocked:
             self.blocked = True
             if self.teleop.engaged:
-                self.mover.go_to(REST_POSE, 3.0, f"rest ({block})")
+                self.mover.go_to(self.rest, 3.0, f"rest ({block})")
         if self.teleop.engaged and not self.blocked and not self.mover.busy():
             pose = self.teleop.step(now)
             self.mover.take_over(pose)
@@ -165,27 +166,51 @@ def run_sim(args):
         start_q = [msg.motor_state[i].q for i in range(NUM_MOTORS)]
         mode_machine = msg.mode_machine
         print("Got robot state.")
+    elif getattr(args, "policy", None):
+        raise SystemExit("No robot state from the sim: the policy needs it. Is unitree_mujoco running?")
     else:
         print("No robot state received - starting from zero pose.")
         start_q = [0.0] * NUM_MOTORS
         mode_machine = 0
 
-    player = SimArms(start_q[ARM_START:], args.speed)
+    legs = None
+    kp, kd = KP, KD
+    rest = REST_POSE
+    if getattr(args, "policy", None):
+        from .policy import Policy  # numpy and onnxruntime only with a policy
+        from .policy_legs import PolicyLegs
+        policy = Policy(args.policy)
+        print(f"Policy: {args.policy} - it balances the legs and the waist, teleop moves the arms.")
+        legs = PolicyLegs(policy, start_q, CONTROL_DT)
+        kp, kd = policy.kp, policy.kd  # the gains it was trained with, arms too
+        rest = policy.default[ARM_START:]  # the arms rest where they did in training
+
+    player = SimArms(start_q[ARM_START:], args.speed, rest)
     start_inputs(player, args.port, hand=args.hand)
-    Dashboard("sim", monitor, player, args.dashboard).start()
+    Dashboard("sim", monitor, player, args.dashboard, legs=legs).start()
 
     cmd = unitree_hg_msg_dds__LowCmd_()
     crc = CRC()
-    legs_and_waist = start_q[:ARM_START]  # hold legs and waist where they are
+    legs_and_waist = start_q[:ARM_START]  # without a policy: hold legs and waist where they are
+    legs_kp, legs_kd = list(kp[:ARM_START]), list(kd[:ARM_START])
 
     next_tick = time.perf_counter()
     ticks = 0
     try:
         while True:
             monitor.loop.tick()
-            arms = player.step(time.perf_counter(), block_reason(monitor, player))
-            send(pub, cmd, crc, mode_machine, legs_and_waist + list(arms),
-                 arm_kp(KP, monitor.stall.gains()), dq=arm_dq(player.speeds))
+            now = time.perf_counter()
+            arms = player.step(now, block_reason(monitor, player))
+            if legs is not None:
+                msg = state["msg"]
+                q = [msg.motor_state[i].q for i in range(NUM_MOTORS)]
+                dq = [msg.motor_state[i].dq for i in range(NUM_MOTORS)]
+                legs_and_waist, legs_kp, legs_kd = legs.step(
+                    now, list(msg.imu_state.gyroscope), list(msg.imu_state.quaternion),
+                    q, dq, [0.0] * ARM_START + list(arms))
+            send(pub, cmd, crc, mode_machine, list(legs_and_waist) + list(arms),
+                 legs_kp + arm_kp(kp, monitor.stall.gains())[ARM_START:],
+                 legs_kd + list(kd[ARM_START:]), dq=arm_dq(player.speeds))
             ticks += 1
             if ticks % MONITOR_EVERY == 0:
                 monitor.tick(player.mode_text(), player.teleop.current_targets(), arms)
