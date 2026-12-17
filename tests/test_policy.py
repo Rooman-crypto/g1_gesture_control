@@ -4,7 +4,8 @@ import unittest
 
 from g1.policy import (ARM_COMMAND_IDS, observation, phase, projected_gravity, tilt_degrees,
                        PHASE_PERIOD)
-from g1.policy_legs import PolicyLegs, STAND_UP_SEC, UPRIGHT_SEC
+from g1.policy_legs import (PolicyLegs, STAND_UP_SEC, UPRIGHT_SEC, ROBOT_STAND_UP_SEC,
+                            HOLD_SEC, LIMITS)
 
 POLICY_FILE = os.environ.get("G1_POLICY", "D:/g1_teleop_v3/policy.onnx")
 UPRIGHT = [1.0, 0.0, 0.0, 0.0]
@@ -115,6 +116,91 @@ class PolicyLegsTest(unittest.TestCase):
         for i in range(500):  # 1 s turning left at 0.4 rad/s
             legs.step(i * self.DT, [0, 0, 0.4], UPRIGHT, [0.0] * 29, [0.0] * 29, [0.0] * 29)
         self.assertAlmostEqual(legs.status(1.0)["yaw_rate"], 0.4, places=2)
+
+
+class RobotPolicyLegsTest(unittest.TestCase):
+    """The real robot: no automatic start, a guard stops it for good."""
+    DT = 0.002
+
+    def tick(self, legs, n=1, quat=UPRIGHT, dq=None):
+        out = None
+        for _ in range(n):
+            out = legs.step(0.0, [0, 0, 0], quat, [0.0] * 29, dq or [0.0] * 29, [0.0] * 29)
+        return out
+
+    def ready_legs(self):
+        p = FakePolicy()
+        legs = PolicyLegs(p, [0.0] * 29, self.DT, robot=True)
+        self.tick(legs, int(ROBOT_STAND_UP_SEC / self.DT) + 1)
+        return p, legs
+
+    def test_waits_for_start(self):
+        p, legs = self.ready_legs()
+        self.assertEqual(legs.state, "ready")
+        self.tick(legs, 1000)
+        self.assertEqual((legs.state, p.steps), ("ready", 0))
+        legs.start()
+        self.tick(legs, 10)
+        self.assertEqual((legs.state, p.steps), ("policy", 1))
+
+    def test_start_only_when_ready(self):
+        p = FakePolicy()
+        legs = PolicyLegs(p, [0.0] * 29, self.DT, robot=True)
+        self.assertIn("only when", legs.start())
+        self.tick(legs, 10)
+        self.assertEqual(legs.state, "standing up")
+
+    def test_stop_goes_back_to_the_pose_and_waits(self):
+        p, legs = self.ready_legs()
+        legs.start()
+        self.tick(legs, 50)
+        legs.stop()
+        self.tick(legs, 1)
+        self.assertEqual(legs.state, "holding")
+        targets, _, _ = self.tick(legs, int(HOLD_SEC / self.DT) + 1)
+        self.assertEqual(legs.state, "ready")
+        self.assertEqual(targets, [0.1] * 15)
+
+    def test_tilt_trips_and_never_restarts(self):
+        p, legs = self.ready_legs()
+        self.tick(legs, 1, quat=quat_about_y(30))  # not running yet: no guard
+        self.assertEqual(legs.state, "ready")
+        legs.start()
+        self.tick(legs, 5)
+        _, kp, _ = self.tick(legs, 1, quat=quat_about_y(25))
+        self.assertEqual(legs.state, "tripped")
+        self.assertIn("tilted", legs.trip)
+        self.assertEqual(kp, [0.0] * 15)
+        self.tick(legs, int(5 / self.DT))  # upright for 5 s: stays stopped
+        self.assertEqual(legs.state, "tripped")
+
+    def test_fast_joint_trips(self):
+        p, legs = self.ready_legs()
+        dq = [0.0] * 29
+        dq[3] = -25.0
+        self.tick(legs, 1, dq=dq)
+        self.assertEqual(legs.state, "tripped")
+        self.assertIn("left knee", legs.trip)
+
+    def test_bad_output_trips(self):
+        p, legs = self.ready_legs()
+        p.step = lambda *a: [float("nan")] * 15
+        legs.start()
+        self.tick(legs, 1)
+        self.assertEqual(legs.state, "tripped")
+
+    def test_targets_stay_inside_the_limits(self):
+        p, legs = self.ready_legs()
+        p.step = lambda *a: [5.0] * 15
+        legs.start()
+        targets, _, _ = self.tick(legs, 1)
+        for t, (lo, hi) in zip(targets, LIMITS):
+            self.assertLess(t, hi)
+            self.assertGreater(t, lo)
+
+    def test_turns_slower_than_the_sim(self):
+        _, legs = self.ready_legs()
+        self.assertEqual(legs.set_turn(0.6, 0.0), 0.3)
 
 
 @unittest.skipUnless(os.path.exists(POLICY_FILE), f"no policy file at {POLICY_FILE}")

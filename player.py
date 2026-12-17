@@ -19,10 +19,14 @@ in its terminal too ('list' shows them). Sim and hanging: teleop only.
               copies your arm's shape.
 
     python3 player.py --sim --policy policy.onnx
-              SIM ONLY: a trained policy (unitree_rl_mjlab, task
-              Unitree-G1-Teleop-Flat) balances the legs and the waist while
-              teleop moves the arms; turn on the spot with the dashboard's
-              turn slider. Needs: pip install onnxruntime numpy
+              a trained policy (unitree_rl_mjlab, task Unitree-G1-Teleop-Flat)
+              balances the legs and the waist while teleop moves the arms;
+              turn on the spot with the dashboard's turn slider.
+              Needs: pip install onnxruntime numpy
+    python3 player.py --robot eth0 --hanging --policy policy.onnx
+              the same on the real robot, ONLY on the gantry: it starts when
+              you press START, and any guard switches it to damping mode
+              (see g1/policy_legs.py). Never without the rope.
 
 Every run is logged to logs/ (joints, torques, temperatures, tilt), with a
 status line every few seconds and a summary at the end. The dashboard
@@ -58,7 +62,8 @@ def main():
                         help="teleop: camera.py reads your arm in hand mode (the robot's hand "
                              "goes where yours is; with depth from your arm lengths)")
     parser.add_argument("--policy", metavar="FILE.onnx",
-                        help="SIM ONLY: a trained policy balances the legs and the waist")
+                        help="a trained policy balances the legs and the waist "
+                             "(sim, or the real robot with --hanging)")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
     parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port to listen on")
@@ -72,8 +77,8 @@ def main():
         parser.error("--sim or --robot, not both")
     if args.sim and args.hanging:
         parser.error("--hanging is for the real robot")
-    if args.policy and (args.robot or args.hanging):
-        parser.error("--policy is for the sim only (not tried on the real robot yet)")
+    if args.policy and args.robot and not args.hanging:
+        parser.error("--policy on the real robot only with --hanging (on the gantry)")
     if args.domain == 0 and not args.robot:
         parser.error("domain 0 is the real robot - use --robot IFACE instead")
     try:
@@ -84,8 +89,9 @@ def main():
                 print(found)
                 return
             if kind == "robot":
-                if args.policy:
-                    print(f"Found the REAL ROBOT's network on {found}, but --policy is for the sim only.")
+                if args.policy and not args.hanging:
+                    print(f"Found the REAL ROBOT's network on {found}: --policy there "
+                          "only with --hanging (on the gantry).")
                     return
                 args.robot = found
                 print(f"Found the REAL ROBOT's network on {found}.")

@@ -89,6 +89,7 @@ class Dashboard:
                 "gestures": self.arms.available, "can_damp": self.damp is not None,
                 "speed_range": SPEED_RANGE, "limits": LIMITS,
                 "policy": self.legs is not None,
+                "turn_max": self.legs.turn_max if self.legs is not None else 0,
             })
         elif path == "/api/state":
             self.send_json(req, self.state())
@@ -135,6 +136,10 @@ class Dashboard:
                 return {"ok": False, "message": "no policy: start the player with --policy"}
             value = self.legs.set_turn(c.get("value", 0.0), time.perf_counter())
             return {"ok": True, "message": f"turning {value:+.2f} rad/s"}
+        if do == "policy" and self.legs is not None:
+            message = self.legs.start() if c.get("on") else self.legs.stop()
+            event(f"[dashboard] {message}")
+            return {"ok": True, "message": message}
         if do == "play":
             name = str(c.get("name", ""))
             if name not in self.arms.available:

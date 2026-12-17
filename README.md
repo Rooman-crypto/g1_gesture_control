@@ -15,10 +15,15 @@ python3 player.py --robot eth0 --hanging   # robot hanging (feet off the ground)
 python3 player.py --sim --hand     # teleop in hand mode: the robot's hands go where yours are
                                    #   (newer, less tested - try it in the sim first)
 python3 player.py --sim --policy policy.onnx
-                                   # sim only: a trained policy balances the legs and the
-                                   #   waist while teleop moves the arms; turn on the spot
+                                   # a trained policy balances the legs and the waist
+                                   #   while teleop moves the arms; turn on the spot
                                    #   with the dashboard's turn slider
                                    #   (needs: pip install onnxruntime numpy)
+python3 player.py --robot eth0 --hanging --policy policy.onnx
+                                   # the same on the real robot, ONLY on the gantry:
+                                   #   START on the remote starts it; a joint too fast,
+                                   #   a tilt over 20 degrees or lost robot state
+                                   #   switches it to damping mode
                                    # stop: SELECT on the remote, Ctrl+C or the dashboard -> damping mode
 # the player prints a dashboard link (port 8080): open it in any browser
 #   (graphs, a robot figure, logs with zoom, events and notes, loop health,

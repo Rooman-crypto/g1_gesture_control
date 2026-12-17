@@ -97,6 +97,7 @@
   .btn { background: #232a38; border: 1px solid #323a4b; color: var(--text); border-radius: 7px;
          padding: 5px 11px; font: inherit; font-size: 13px; cursor: pointer; }
   .btn:hover { background: #2b3445; }
+  .btn:disabled { opacity: 0.4; cursor: default; }
   .btn.on { background: #3a3119; border-color: #6b5a26; color: #f3d27c; }
   .btn.danger { background: #4a1d22; border-color: #7a2b33; color: #ffb3b8; font-weight: 700;
                 width: 100%; padding: 10px; font-size: 15px; }
@@ -195,6 +196,8 @@
     </div>
     <div id="policyrow" class="ctlrow" hidden>
       <span>legs: <b id="legsstate"></b></span>
+      <button id="policystart" class="btn">Start policy</button>
+      <button id="policystop" class="btn">Stop policy</button>
       <label title="turn on the spot: it keeps turning until you press Stop">turn
         <span class="note">left</span><input id="turn" type="range" min="-0.6" max="0.6" step="0.05" value="0"><span class="note">right</span>
         <span id="turnv">0.00</span> rad/s</label>
@@ -1142,6 +1145,9 @@ function buildControls() {
 // (the player forgets a turn after 0.5 s, so a closed page stops the turn).
 function buildTurn() {
   const tu = $("turn");
+  [tu.min, tu.max] = [-info.turn_max, info.turn_max];
+  $("policystart").onclick = () => control({ do: "policy", on: true });
+  $("policystop").onclick = () => control({ do: "policy", on: false });
   let timer = null;
   const value = () => -(+tu.value);  // slider left = turn left = + rad/s
   const sendTurn = () => post({ do: "turn", value: value() }).catch(() => {});
@@ -1230,8 +1236,10 @@ function showControls(st) {
   }
   if (st.legs) {
     $("legsstate").textContent = st.legs.state + (st.legs.state === "fallen" ? ` (${st.legs.tilt}°)` : "");
-    $("legsstate").style.color = st.legs.state === "fallen" ? "var(--bad)" : "";
+    $("legsstate").style.color = ["fallen", "tripped"].includes(st.legs.state) ? "var(--bad)" : "";
     $("yawrate").textContent = st.legs.yaw_rate.toFixed(2);
+    $("policystart").disabled = !st.legs.can_start;
+    $("policystop").disabled = !st.legs.can_stop;
   }
   paused = st.paused;
   $("pause").textContent = paused ? "Resume teleop" : "Pause teleop";
