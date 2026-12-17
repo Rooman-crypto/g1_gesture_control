@@ -59,5 +59,17 @@ class StallTest(unittest.TestCase):
         self.assertGreater(when, 1.9)
 
 
+    def test_a_soft_arm_sagging_under_its_weight_is_not_stuck(self):
+        # sim log, policy gains (kp 14.25): the shoulder held 0.33 rad short
+        # of its target with 4.7 Nm, still - just gravity
+        cmd = [0.0] * 14
+        cmd[0] = 1.47
+        guard = st.StallGuard(NAMES)
+        guard.set_arm_kp([14.251] * 5 + [16.778] * 2 + [14.251] * 5 + [16.778] * 2)
+        self.assertIsNone(run(guard, 5.0, lambda t: motors(1.14, tau=4.7, joint=15), cmd))
+        # but blocked far from the target and pushing, it still trips
+        self.assertIsNotNone(run(guard, 5.0, lambda t: motors(-0.4, tau=12.0, joint=15), cmd))
+
+
 if __name__ == "__main__":
     unittest.main()

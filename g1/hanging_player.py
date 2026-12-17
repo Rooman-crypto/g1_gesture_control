@@ -145,6 +145,7 @@ def run_hanging(args):
         legs = PolicyLegs(policy, start_q, CONTROL_DT, robot=True)
         kp_all, kd_all = policy.kp, policy.kd  # the gains it was trained with, arms too
         rest = policy.default[ARM_START:]      # the arms rest where they did in training
+        monitor.stall.set_arm_kp(policy.kp[ARM_START:])  # soft arms sag more: not "stuck"
     legs_kp, legs_kd = list(kp_all[:ARM_START]), list(kd_all[:ARM_START])
 
     player = SimArms(start_q[ARM_START:], args.speed, rest)

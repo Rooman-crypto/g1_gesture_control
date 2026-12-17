@@ -184,6 +184,7 @@ def run_sim(args):
         legs = PolicyLegs(policy, start_q, CONTROL_DT)
         kp, kd = policy.kp, policy.kd  # the gains it was trained with, arms too
         rest = policy.default[ARM_START:]  # the arms rest where they did in training
+        monitor.stall.set_arm_kp(policy.kp[ARM_START:])  # soft arms sag more: not "stuck"
 
     player = SimArms(start_q[ARM_START:], args.speed, rest)
     start_inputs(player, args.port, hand=args.hand)
