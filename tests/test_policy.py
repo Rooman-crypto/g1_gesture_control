@@ -110,6 +110,12 @@ class PolicyLegsTest(unittest.TestCase):
         self.assertEqual(legs.turn(10.3), 0.6)
         self.assertEqual(legs.turn(10.6), 0.0)  # the page stopped sending it
 
+    def test_shows_how_fast_it_really_turns(self):
+        legs = PolicyLegs(FakePolicy(), [0.0] * 29, self.DT)
+        for i in range(500):  # 1 s turning left at 0.4 rad/s
+            legs.step(i * self.DT, [0, 0, 0.4], UPRIGHT, [0.0] * 29, [0.0] * 29, [0.0] * 29)
+        self.assertAlmostEqual(legs.status(1.0)["yaw_rate"], 0.4, places=2)
+
 
 @unittest.skipUnless(os.path.exists(POLICY_FILE), f"no policy file at {POLICY_FILE}")
 class RealPolicyTest(unittest.TestCase):

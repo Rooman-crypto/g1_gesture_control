@@ -8,8 +8,8 @@ the robot while teleop moves the arms. SIM ONLY.
                legs go soft (damping only). Lift the robot upright (the sim's
                elastic band) and hold it there 2 s: it stands up again.
 
-Turning: the dashboard's turn slider (rad/s, left is +). It springs back to 0
-when you let go, or when the page stops sending it."""
+Turning: the dashboard's turn slider (rad/s, left is +). It stays where you
+set it while the page keeps sending it; the page stops (closed, hidden) = 0."""
 
 import threading
 
@@ -20,6 +20,7 @@ STAND_UP_SEC = 2.0   # s: the move to the default pose before the policy starts
 UPRIGHT_TILT = 15.0  # degrees: fallen, it stands up again once this upright ...
 UPRIGHT_SEC = 2.0    # ... for this long
 TURN_SEC = 0.5       # s: a turn from the dashboard counts this long (the page resends it)
+YAW_SMOOTH = 0.01    # per control tick: how fast the shown turning speed follows the gyro (~0.2 s)
 
 
 def smooth(t):
@@ -36,6 +37,7 @@ class PolicyLegs:
         self.lock = threading.Lock()
         self.turn_value, self.turn_time = 0.0, -1e9
         self.tilt = 0.0
+        self.yaw_rate = 0.0  # rad/s: how fast the body really turns (pelvis gyro, smoothed)
         self._stand_up(start_q)
 
     # ---- turning (dashboard) -------------------------------------------------
@@ -52,7 +54,8 @@ class PolicyLegs:
             return self.turn_value if now - self.turn_time < TURN_SEC else 0.0
 
     def status(self, now):
-        return {"state": self.state, "turn": round(self.turn(now), 2), "tilt": round(self.tilt, 1)}
+        return {"state": self.state, "turn": round(self.turn(now), 2), "tilt": round(self.tilt, 1),
+                "yaw_rate": round(self.yaw_rate, 2)}
 
     # ---- the control loop --------------------------------------------------
 
@@ -67,6 +70,7 @@ class PolicyLegs:
         gyro, quat: the pelvis IMU (quat w, x, y, z); q, dq: the 29 joints;
         arm_targets: the 29-motor target list (its arm part is what the arms are sent)."""
         self.tilt = tilt_degrees(projected_gravity(quat))
+        self.yaw_rate += YAW_SMOOTH * (gyro[2] - self.yaw_rate)
         kp = self.policy.kp[:NUM_ACTIONS]
         kd = self.policy.kd[:NUM_ACTIONS]
         if self.state != "fallen" and self.tilt > FALLEN_TILT:
