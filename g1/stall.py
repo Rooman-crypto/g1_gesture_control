@@ -13,6 +13,13 @@ stiffness (kp) goes down to SOFT_GAIN of normal. It gets stiff again,
 slowly, when every joint is within FREE_ERR of its command for FREE_SEC (in teleop: move
 your arm to where the robot's arm is), or with "stiffen" on the dashboard.
 Only the arms we command are watched (not during Unitree's own actions).
+
+A HARD push trips much sooner: STALL_HARD_TAU for STALL_HARD_SEC (and "not
+moving" means under STALL_HARD_DQ - a joint pressed that hard trembles).
+Seen in a real hanging log: the right hand pressed into the robot's body,
+the shoulder yaw at its full 28.8 Nm went from 42 to 80 °C in under 2 s.
+The 2 s rule never fired: the joint trembled faster than STALL_DQ.
+Checked on all real logs: at 20 Nm it adds only that log's two pushes.
 """
 
 import threading
@@ -23,6 +30,9 @@ STALL_ERR = 0.25    # rad (14°) from the command ...
 STALL_TAU = 3.0     # Nm pushing ...
 STALL_DQ = 0.05     # rad/s: ... and not moving ...
 STALL_SEC = 2.0     # ... this long = stuck
+STALL_HARD_TAU = 20.0  # Nm: pushing this hard ...
+STALL_HARD_DQ = 0.5    # rad/s: ... and hardly moving ...
+STALL_HARD_SEC = 0.3   # ... this long = stuck (its motor heats up within seconds)
 SOFT_GAIN = 0.1     # a stuck arm keeps this much of its stiffness
 SOFTEN_SEC = 0.3    # how fast it gets soft ...
 STIFFEN_SEC = 2.0   # ... and stiff again
@@ -42,6 +52,7 @@ class StallGuard:
         self.gain = {"L": 1.0, "R": 1.0}   # kp multiplier, what the players use
         self.soft = {"L": False, "R": False}
         self.stuck_since = {"L": None, "R": None}
+        self.hard_since = {"L": None, "R": None}
         self.free_since = {"L": None, "R": None}
         self.last = None
 
@@ -56,7 +67,7 @@ class StallGuard:
             ours = arms_cmd is not None and (weight is None or weight >= 0.99)
             for side, motors_of_arm in ARMS.items():
                 if ours:
-                    stuck, close = None, True
+                    stuck, hard, close = None, None, True
                     for i in motors_of_arm:
                         m = motors[i]
                         err = arms_cmd[i - 15] - m.q
@@ -65,22 +76,38 @@ class StallGuard:
                         if abs(err) > STALL_ERR and abs(m.tau_est) > STALL_TAU and abs(m.dq) < STALL_DQ:
                             if stuck is None or abs(m.tau_est) > abs(stuck[2]):
                                 stuck = (i, err, m.tau_est)
+                        if (abs(err) > STALL_ERR and abs(m.tau_est) > STALL_HARD_TAU
+                                and abs(m.dq) < STALL_HARD_DQ):
+                            if hard is None or abs(m.tau_est) > abs(hard[2]):
+                                hard = (i, err, m.tau_est)
                     if not self.soft[side]:
                         self.free_since[side] = None
                         if stuck is None:
                             self.stuck_since[side] = None
                         elif self.stuck_since[side] is None:
                             self.stuck_since[side] = now
-                        elif now - self.stuck_since[side] >= STALL_SEC:
+                        if hard is None:
+                            self.hard_since[side] = None
+                        elif self.hard_since[side] is None:
+                            self.hard_since[side] = now
+                        if (self.stuck_since[side] is not None
+                                and now - self.stuck_since[side] >= STALL_SEC):
+                            fired = stuck
+                        elif (self.hard_since[side] is not None
+                                and now - self.hard_since[side] >= STALL_HARD_SEC):
+                            fired = hard
+                        else:
+                            fired = None
+                        if fired is not None:
                             self.soft[side] = True
-                            i, err, tau = stuck
+                            i, err, tau = fired
                             messages.append((
                                 f"STUCK: {SIDE_NAME[side]} pushes but can't move ({self.names[i]} "
                                 f"{abs(tau):.1f} Nm, {abs(err) * 57.3:.0f}° from its target) - "
                                 f"made soft. It gets stiff again when it's back near its target "
                                 f"(or 'stiffen' on the dashboard)", "warn"))
                     else:
-                        self.stuck_since[side] = None
+                        self.stuck_since[side] = self.hard_since[side] = None
                         if not close:
                             self.free_since[side] = None
                         elif self.free_since[side] is None:
@@ -89,7 +116,7 @@ class StallGuard:
                             self.soft[side] = False
                             messages.append((f"{SIDE_NAME[side]}: free again - getting stiff", "info"))
                 else:
-                    self.stuck_since[side] = self.free_since[side] = None
+                    self.stuck_since[side] = self.hard_since[side] = self.free_since[side] = None
                 goal = SOFT_GAIN if self.soft[side] else 1.0
                 rate = (1.0 - SOFT_GAIN) * dt / (SOFTEN_SEC if self.soft[side] else STIFFEN_SEC)
                 g = self.gain[side]
