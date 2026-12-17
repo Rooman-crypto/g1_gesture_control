@@ -4,12 +4,19 @@ import json
 import math
 import threading
 import time
+from collections import deque
 
 from .events import event
 from .sim_poses import REST_POSE
 from .teleop import LIMITS
 
 TELEOP_SPEED = 2.0    # rad/s: the fastest any arm joint may move (--speed changes it)
+REPLAY_DELAY = 0.08   # s: your motion is replayed this much later than it arrives,
+                      #   so the frames just after each moment are there too
+REPLAY_SPREAD = 0.04  # s: each moment of the replay is a trend line through the frames
+                      #   around it (this far either side, mostly): a steady position
+                      #   AND a steady speed, instead of jumping from frame to frame
+CLOCK_CREEP = 0.001   # s per s: how fast the camera clock match may drift (see on_message)
 FOLLOW_SEC = 0.08     # the arm closes ~63% of a gap to the replayed angles in this time
 ACCEL = 15.0          # rad/s^2: the arm speeds up and slows down at most this hard,
                       #   like a real arm: no sudden starts and stops
@@ -35,8 +42,8 @@ class TeleopFollower:
         self.vel = [0.0] * len(start_pose)      # how fast each joint moves now, rad/s
         self.targets = {"L": None, "R": None}  # [pitch, roll, yaw, elbow] or None
         self.seen = {"L": 0.0, "R": 0.0}        # when each arm's angles last came
-        self.before = {"L": None, "R": None}    # (time, angles) of the message before that
-        self.msg_dt = 0.033                     # usual time between messages (averaged)
+        self.history = {"L": deque(), "R": deque()}  # (time, angles) of the last frames
+        self.offset = None   # our clock - the camera's clock (+ the quickest delivery)
         self.last_msg = 0.0
         self.last_step = None
         self.tracking = {"L": False, "R": False}
@@ -57,19 +64,38 @@ class TeleopFollower:
                 targets[side] = [max(lo, min(hi, v)) for v, (lo, hi) in zip(t, LIMITS[side])]
         with self.lock:
             now = time.monotonic()
-            gap = now - self.last_msg
-            if 0.0 < gap < 0.2:
-                self.msg_dt += 0.1 * (max(gap, 0.005) - self.msg_dt)
+            when = self._frame_time(data, now)
             for side, t in targets.items():
                 if t is not None:  # an arm not tracked in this message keeps its last angles
                     fresh = self.targets[side] is not None and now - self.seen[side] < LOST_SEC
-                    self.before[side] = (self.seen[side], self.targets[side]) if fresh else None
+                    h = self.history[side]
+                    if not fresh:
+                        h.clear()
+                    if not h or when > h[-1][0]:
+                        h.append((when, t))
+                    while h and h[0][0] < now - 0.5:
+                        h.popleft()
                     self.targets[side] = t
                     self.seen[side] = now
             self.last_msg = now
             if not self.engaged:
                 self.engaged = True
                 event("teleop: arm angles arriving - the arms follow them")
+
+    def _frame_time(self, data, now):
+        """When the camera took this frame, on our clock. camera.py sends its
+        own capture time "t": the camera works through frames unevenly, so
+        arrival times would make your motion look jerky. The two clocks are
+        matched by the quickest delivery seen (creeping, in case they drift).
+        Without "t" (the dashboard): the arrival time."""
+        t = data.get("t")
+        if not isinstance(t, (int, float)) or not math.isfinite(t):
+            return now
+        if self.offset is not None:
+            self.offset += CLOCK_CREEP * min(max(now - self.last_msg, 0.0), 1.0)
+        if self.offset is None or now - t < self.offset:
+            self.offset = now - t
+        return t + self.offset
 
     def _target(self, side, now):
         """The angles this arm follows now, or None (not tracked for LOST_SEC)."""
@@ -78,25 +104,38 @@ class TeleopFollower:
 
     def _replay(self, side, now):
         """The angles to follow now and how fast they move: your motion replayed
-        one message late, moving smoothly from the previous message's angles to
-        the latest over the time between them, so the arm moves at the speed
-        you moved. Returns (None, None) for an arm not tracked."""
+        REPLAY_DELAY late, as a trend line through your frames around that
+        moment, so the arm moves at the speed you moved, without each frame's
+        jitter. Returns (None, None) for an arm not tracked."""
         t = self._target(side, now)
         if t is None:
             return None, None
-        still = [0.0] * len(t)
-        if self.before[side] is None:
-            return t, still
-        t0, a = self.before[side]
-        t1 = self.seen[side]
-        if t1 <= t0 or len(a) != len(t):
-            return t, still
-        k = (now - self.msg_dt - t0) / (t1 - t0)
-        if k >= 1.0:
-            return t, still
-        rate = [(y - x) / (t1 - t0) for x, y in zip(a, t)] if k > 0.0 else still
-        k = max(0.0, k)
-        return [x + k * (y - x) for x, y in zip(a, t)], rate
+        at = now - REPLAY_DELAY
+        h = self.history[side]
+        if len(h) < 2 or h[0][0] >= at:
+            return list(h[0][1] if h else t), [0.0] * len(t)
+        sw = swt = swtt = 0.0
+        swq = [0.0] * len(t)
+        swtq = [0.0] * len(t)
+        for ti, q in h:
+            x = ti - at
+            w = math.exp(-0.5 * (x / REPLAY_SPREAD) ** 2)
+            sw += w
+            swt += w * x
+            swtt += w * x * x
+            for i, v in enumerate(q):
+                swq[i] += w * v
+                swtq[i] += w * x * v
+        if sw < 1e-6:  # no frame near that moment (a gap): hold the latest
+            return list(h[-1][1]), [0.0] * len(t)
+        det = sw * swtt - swt * swt
+        if det < 1e-12 * sw * sw:  # one frame only: no speed
+            return [v / sw for v in swq], [0.0] * len(t)
+        rate = [(sw * b - swt * a) / det for a, b in zip(swq, swtq)]
+        angles = [(a - r * swt) / sw for a, r in zip(swq, rate)]
+        if at > h[-1][0] + REPLAY_SPREAD:  # a frame is late: carry on its trend
+            return list(h[-1][1]), [0.0] * len(t)  # only briefly, then hold
+        return angles, rate
 
     def current_targets(self):
         """The angles we follow right now (for the log): {"L": [4] or None, "R": ...}."""

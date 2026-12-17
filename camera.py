@@ -144,8 +144,9 @@ def main():
                 calib_text = calibrator.update(now)
                 if calibrator.done:
                     calibrator = None
-            msg = TELEOP_PREFIX + json.dumps(
-                {s: (None if a is None else [round(v, 4) for v in a]) for s, a in angles.items()})
+            data = {s: (None if a is None else [round(v, 4) for v in a]) for s, a in angles.items()}
+            data["t"] = round(now, 4)  # when the frame was taken: the robot replays your timing
+            msg = TELEOP_PREFIX + json.dumps(data)
             if address:
                 sock.sendto(msg.encode("utf-8"), address)
             top_text = calib_text or ("TELEOP - hand" if tele.hand_mode else "TELEOP - arm shape")

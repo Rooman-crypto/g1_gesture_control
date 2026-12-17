@@ -86,6 +86,30 @@ class FollowerTest(unittest.TestCase):
                 self.assertAlmostEqual(pose[1], pose[0] / 3, delta=0.02)
             self.assertAlmostEqual(pose[0], 1.2, delta=0.01)
 
+    def test_uneven_frame_delivery_is_replayed_evenly(self):
+        # frames taken every 40 ms but arriving 0-60 ms late at random:
+        # with the camera's capture times ("t") the arm still moves steadily
+        import random
+        rnd = random.Random(3)
+        clock = Clock()
+        with mock.patch.object(tf.time, "monotonic", clock), mock.patch.object(tf, "event"):
+            f = tf.TeleopFollower([0.0] * 14, 0.002, 2.0, rest_pose=[0.0] * 14)
+            inbox, out = [], []
+            for i in range(1500):
+                t = i * 0.002
+                if i % 20 == 0:  # the camera takes a frame; you move at 0.8 rad/s
+                    angle = 0.8 * min(max(t - 0.5, 0.0), 1.5)
+                    msg = json.dumps({"L": [angle, 0.0, 0.0, 0.0], "R": None, "t": 5.0 + t})
+                    inbox.append((t + rnd.uniform(0.0, 0.06), msg))
+                    inbox.sort()
+                while inbox and inbox[0][0] <= t:
+                    f.on_message(inbox.pop(0)[1])
+                out.append((t, f.step(clock.t)[0]))
+                clock.t += 0.002
+        v = speeds(out, 1.0, 1.8)
+        self.assertGreater(min(v), 0.7)
+        self.assertLess(max(v), 0.9)
+
     def test_a_jump_is_still_limited_to_the_speed_cap(self):
         out = run(lambda t: 0.0 if t < 0.5 else 1.5, 2.0)
         self.assertLess(max(speeds(out, 0.0, 2.0)), 2.0 + 1e-6)
