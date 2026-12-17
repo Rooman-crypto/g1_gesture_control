@@ -362,16 +362,16 @@ def smoothing_step(hz, dt):
 
 
 def one_euro(prev, speed, raw, dt):
-    """One filter step for a list of angles: (new angles, new speeds).
-    The faster an angle changes, the higher its cutoff, so the less lag."""
-    out, out_speed = [], []
-    for q, v, r in zip(prev, speed, raw):
-        d = angle_diff(r, q)
-        v = v + smoothing_step(SPEED_HZ, dt) * (d / dt - v)
-        hz = STILL_HZ + SPEED_GAIN * abs(v)
-        out.append(q + smoothing_step(hz, dt) * d)
-        out_speed.append(v)
-    return out, out_speed
+    """One filter step for an arm's angles: (new angles, new speeds).
+    The faster the arm moves, the higher the cutoff, so the less lag. All
+    the arm's angles share one cutoff (from its fastest joint): each with
+    its own, a slow joint would lag behind a fast one and bend the path."""
+    diffs = [angle_diff(r, q) for q, r in zip(prev, raw)]
+    k = smoothing_step(SPEED_HZ, dt)
+    out_speed = [v + k * (d / dt - v) for v, d in zip(speed, diffs)]
+    hz = STILL_HZ + SPEED_GAIN * max(map(abs, out_speed))
+    step = smoothing_step(hz, dt)
+    return [q + step * d for q, d in zip(prev, diffs)], out_speed
 
 
 def apply_calibration(calib, side, angles):
