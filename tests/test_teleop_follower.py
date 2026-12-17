@@ -72,6 +72,20 @@ class FollowerTest(unittest.TestCase):
         # little past where you stopped (< 2 deg), then settles there
         self.assertLess(max(q for _, q in out), 1.5 + 0.035)
 
+    def test_the_hand_heads_straight_for_the_target(self):
+        # a jump in two joints, one 3x further: they move together, so the
+        # shorter one is always ~1/3 of the way of the longer one
+        clock = Clock()
+        with mock.patch.object(tf.time, "monotonic", clock), mock.patch.object(tf, "event"):
+            f = tf.TeleopFollower([0.0] * 14, 0.002, 2.0, rest_pose=[0.0] * 14)
+            for _ in range(500):
+                clock.t += 0.002
+                if round(clock.t * 1000) % 40 == 0:
+                    f.on_message(json.dumps({"L": [1.2, 0.4, 0.0, 0.0], "R": None}))
+                pose = f.step(clock.t)
+                self.assertAlmostEqual(pose[1], pose[0] / 3, delta=0.02)
+            self.assertAlmostEqual(pose[0], 1.2, delta=0.01)
+
     def test_a_jump_is_still_limited_to_the_speed_cap(self):
         out = run(lambda t: 0.0 if t < 0.5 else 1.5, 2.0)
         self.assertLess(max(speeds(out, 0.0, 2.0)), 2.0 + 1e-6)

@@ -132,10 +132,9 @@ class TeleopFollower:
                 goal = (target + rest[4:]) if tracking else rest  # wrists stay as at rest
                 rate = (rate + [0.0] * 3) if tracking else [0.0] * 7
                 top = self.speed if tracking else REST_SPEED
-                for i in range(7):
-                    j = offset + i
-                    self.pose[j], self.vel[j] = glide(self.pose[j], self.vel[j],
-                                                      goal[i], rate[i], top, dt)
+                part = slice(offset, offset + 7)
+                self.pose[part], self.vel[part] = glide(self.pose[part], self.vel[part],
+                                                        goal, rate, top, dt)
             at_rest = max(abs(a - b) for a, b in zip(self.pose, self.rest)) < 1e-3
             if self.engaged and not fresh and at_rest:
                 self.engaged = False
@@ -145,22 +144,40 @@ class TeleopFollower:
 
 
 def glide(q, v, goal, rate, top, dt):
-    """One step of a joint towards `goal` (which itself moves at `rate`):
-    (new angle, new speed). Moves along with your motion, closes the gap
-    within ~FOLLOW_SEC, never faster than `top`, and speeds up and brakes at
-    most ACCEL, braking in time to stop on the goal instead of overshooting."""
+    """One step of an arm's joints towards `goal` (which itself moves at
+    `rate`): (new angles, new speeds). Moves along with your motion, closes
+    any gap within ~FOLLOW_SEC, never faster than `top`, and speeds up and
+    brakes at most ACCEL, braking in time to stop on the goal. The joints are
+    held back together, by the same fraction, so the hand still heads
+    straight for where it should be instead of curving."""
     if dt <= 0.0:
-        return q, v
-    gap = goal - q
-    # the fastest we can go and still stop at the goal
-    catch_up = min(abs(gap) / FOLLOW_SEC, math.sqrt(2.0 * ACCEL * abs(gap)))
-    want = max(-top, min(top, rate + math.copysign(catch_up, gap)))
+        return list(q), list(v)
+    gaps = [gi - qi for qi, gi in zip(q, goal)]
+    far = max(map(abs, gaps))
+    # how fast the joint furthest away closes its gap and can still stop on
+    # the goal; the others close theirs in the same time
+    pace = min(1.0 / FOLLOW_SEC, math.sqrt(2.0 * ACCEL / far)) if far > 0.0 else 0.0
+    want = [ri + pace * gap for ri, gap in zip(rate, gaps)]
+    fastest = max(map(abs, want))
+    if fastest > top:
+        want = [w * top / fastest for w in want]
+    change = [w - vi for w, vi in zip(want, v)]
     step = ACCEL * dt
-    v += max(-step, min(step, want - v))
-    move = v * dt
-    if gap * move > 0 and abs(move) > abs(gap) and abs(rate) < 1e-9 and abs(v) <= step:
-        return goal, 0.0  # arrived (no overshoot by rounding)
-    return q + move, v
+    biggest = max(map(abs, change))
+    if biggest > step:
+        change = [c * step / biggest for c in change]
+    new_q, new_v = [], []
+    for qi, vi, ci, gi, ri in zip(q, v, change, goal, rate):
+        vi += ci
+        move = vi * dt
+        gap = gi - qi
+        if gap * move > 0 and abs(move) > abs(gap) and abs(ri) < 1e-9 and abs(vi) <= step:
+            new_q.append(gi)  # arrived (no overshoot by rounding)
+            new_v.append(0.0)
+        else:
+            new_q.append(qi + move)
+            new_v.append(vi)
+    return new_q, new_v
 
 
 class SpeedMeter:
