@@ -81,9 +81,12 @@ DEPTH_MARGIN = 0.06       # an arm part looking at least 94% of its length acros
 STILL_HZ = 0.8       # smoothing of a still arm: lower = steadier, more lag
 SPEED_GAIN = 0.5     # how quickly smoothing fades as the arm speeds up (per rad/s)
 SPEED_HZ = 1.0       # smoothing of the speed estimate itself
-SIDEWAYS_HOLD = 0.3  # arm almost straight out sideways: pitch can't be measured,
+SIDEWAYS_HOLD = 0.5  # arm (almost) straight out sideways: pitch can't be measured,
                      #   so it is held (fully when the arm is exactly sideways)
-STRAIGHT_HOLD = 0.35  # arm almost straight: yaw (twist) can't be measured, held
+TWIST_FROM = 0.35     # rad (20 deg) of elbow bend: below this your twist can't be
+                      #   measured (a straight arm looks the same however it turns),
+                      #   so the robot's twist eases back to its natural position ...
+TWIST_FULL = 0.8      # ... and from this bend (45 deg) on it follows yours fully
 
 # --- G1 arm model ------------------------------------------------------------
 
@@ -130,9 +133,10 @@ def solve_angles(side, upper, fore, prev=None):
     f = rot_y(f, -p)
     f = rot_x(f, -r_t)
     y = math.atan2(f[1], f[0])
-    w = clamp(math.sin(bend) / STRAIGHT_HOLD, 0.0, 1.0)  # straight arm: twist unknown
     y_prev = prev[2] if prev is not None else 0.0
-    y = y_prev + w * angle_diff(y, y_prev)
+    y = y_prev + angle_diff(y, y_prev)
+    w = clamp((bend - TWIST_FROM) / (TWIST_FULL - TWIST_FROM), 0.0, 1.0)
+    y *= w * w * (3.0 - 2.0 * w)  # (nearly) straight arm: back to the natural twist
 
     return [p, r_t + a, y, e]
 
