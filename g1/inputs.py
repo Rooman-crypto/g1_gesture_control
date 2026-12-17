@@ -107,9 +107,13 @@ def terminal_input(player):
             event(player.play(to_gesture_name(text)))
 
 
-def start_inputs(player, port):
+def start_inputs(player, port, hand=False):
+    """hand: ask camera.py to read your arm in hand mode (the player's --hand)."""
+    print("Teleop: " + ("hand mode (--hand) - camera.py puts the robot's hand where yours is"
+                        if hand else "the robot copies your arm's shape"))
     threading.Thread(target=udp_listener, args=(player, port), daemon=True).start()
-    threading.Thread(target=announce, daemon=True).start()  # so the camera finds us
+    threading.Thread(target=announce, kwargs={"mode": "hand" if hand else "shape"},
+                     daemon=True).start()  # so the camera finds us
     if player.available:
         threading.Thread(target=terminal_input, args=(player,), daemon=True).start()
     else:

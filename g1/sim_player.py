@@ -171,7 +171,7 @@ def run_sim(args):
         mode_machine = 0
 
     player = SimArms(start_q[ARM_START:], args.speed)
-    start_inputs(player, args.port)
+    start_inputs(player, args.port, hand=args.hand)
     Dashboard("sim", monitor, player, args.dashboard).start()
 
     cmd = unitree_hg_msg_dds__LowCmd_()

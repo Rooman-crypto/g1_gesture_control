@@ -98,7 +98,7 @@ def run_hanging(args):
     hold = start_q[:ARM_START]  # legs and waist stay where they hang
 
     player = SimArms(start_q[ARM_START:], args.speed)
-    start_inputs(player, args.port)
+    start_inputs(player, args.port, hand=args.hand)
     damp = threading.Event()  # set by the dashboard's "damping mode" button
     Dashboard("hanging", monitor, player, args.dashboard, damp=damp.set).start()
     print("STOP: SELECT on the remote, Ctrl+C here or 'damping mode' on the dashboard "

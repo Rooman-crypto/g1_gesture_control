@@ -4,7 +4,7 @@ know; for every joint we fit  robot angle = scale * measured angle + offset."""
 import math
 import statistics
 
-from .teleop import solve_angles, mirror, save_calibration, CALIB_PATH
+from .teleop_classic import solve_angles, mirror, save_calibration, CALIB_PATH
 from .vectors import unit, clamp
 
 READY_SEC = 3.0   # countdown before each pose

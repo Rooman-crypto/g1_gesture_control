@@ -14,6 +14,10 @@ sends (Unitree's premade actions; also during teleop: teleop lets go of the
 arms, the action plays, teleop takes them again) - type a gesture name or id
 in its terminal too ('list' shows them). Sim and hanging: teleop only.
 
+    --hand    camera.py teleop reads your arm in hand mode: the robot's hand
+              goes where yours is (newer, less tested). Default: the robot
+              copies your arm's shape.
+
 Every run is logged to logs/ (joints, torques, temperatures, tilt), with a
 status line every few seconds and a summary at the end. The dashboard
 (a web page, the link is printed at the start) shows it all live.
@@ -44,6 +48,9 @@ def main():
                              "controller and move every motor ourselves")
     parser.add_argument("--speed", type=float, default=TELEOP_SPEED,
                         help=f"teleop: fastest arm joint speed in rad/s (default {TELEOP_SPEED})")
+    parser.add_argument("--hand", action="store_true",
+                        help="teleop: camera.py reads your arm in hand mode (the robot's hand "
+                             "goes where yours is; with depth from your arm lengths)")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
     parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port to listen on")

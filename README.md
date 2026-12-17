@@ -12,6 +12,8 @@ python3 player.py                  # finds the sim or the real robot by itself
 python3 player.py --sim            # or say which (sim: teleop only)
 python3 player.py --robot eth0
 python3 player.py --robot eth0 --hanging   # robot hanging (feet off the ground), teleop only
+python3 player.py --sim --hand     # teleop in hand mode: the robot's hands go where yours are
+                                   #   (newer, less tested - try it in the sim first)
                                    # stop: SELECT on the remote, Ctrl+C or the dashboard -> damping mode
 # the player prints a dashboard link (port 8080): open it in any browser
 #   (graphs, a robot figure, logs with zoom, events and notes, loop health,
@@ -22,14 +24,14 @@ python3 plot_log.py                # graphs of the newest log (needs matplotlib)
 # camera
 python camera.py                   # show a gesture, the robot does it (standing robot)
 python camera.py teleop            # the robot copies your arms' shape
-python camera.py teleop --hand     # the robot's hands go where yours are
+                                   #   (hand mode if the player was started with --hand)
 python camera.py --host 10.0.0.5   # only if the player isn't found by itself
 python camera.py --no-video        # don't show the camera window on the dashboard
 python hands.py                    # hand signs instead (table below)
 ```
 
 Keys in the camera window: `c` calibrate, `x` delete the teleop calibration,
-`h` teleop: switch between arm shape and hand mode, `f` fullscreen, `q` quit.
+`f` fullscreen, `q` quit.
 
 | Id  | Gesture       | Show the camera                                    |
 | --: | ------------- | -------------------------------------------------- |

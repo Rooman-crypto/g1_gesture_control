@@ -2,6 +2,9 @@
 teleop.py - turns your 3D arm keypoints (MediaPipe world landmarks) into G1 arm
 joint angles, for camera.py teleop. Pure math, no SDK.
 
+Used only when the player is started with --hand (camera.py then reads your
+arm in hand mode). The default reading is teleop_classic.py.
+
 How it works: from your shoulder, elbow and wrist we get two directions per arm,
 the upper arm and the forearm, measured in a frame fixed to your chest (so
 turning your body doesn't matter). Then we solve which G1 shoulder pitch / roll /
@@ -15,7 +18,7 @@ lengths (the longest they were seen, slowly forgotten), and from how long each
 looks across the picture we work out how far it must reach towards or away
 from the camera. MediaPipe only has to say which way - that it gets right.
 
-Hand mode (press h in camera.py, or --hand): the robot's hand goes where YOUR
+Hand mode (the player's --hand): the robot's hand goes where YOUR
 hand is instead. Your hand's position from the middle of your chest is scaled
 by (robot arm length / your arm length) - sideways, between your shoulders,
 shoulder-to-shoulder instead - and we work out where the robot's

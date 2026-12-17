@@ -146,7 +146,7 @@ def run_robot(args):
     sub.Init(on_state, 10)
 
     arms = RobotArms(ActionPlayer(client, list(NAME_BY_ID.values())), teleop)
-    start_inputs(arms, args.port)
+    start_inputs(arms, args.port, hand=args.hand)
     Dashboard("robot", monitor, arms, args.dashboard).start()
     try:
         next_tick = time.perf_counter()

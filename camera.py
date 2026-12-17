@@ -5,6 +5,8 @@ the network to player.py.
 
     python camera.py           gestures: show a gesture, the robot does it
     python camera.py teleop    teleop: the robot copies your arms
+                               (in hand mode if the player was started
+                               with --hand: its hand goes where yours is)
 
 The camera finds player.py on the local network by itself. If it doesn't
 (e.g. a firewall), give the player's IP: --host 10.0.0.5
@@ -27,7 +29,8 @@ from g1.detector import GestureDetector, measure, SEND_EVERY
 from g1.discovery import PlayerAddress
 from g1.gestures import GESTURES, TELEOP_PREFIX, DEFAULT_PORT
 from g1.landmarks import VIS_MIN, R_WRIST, L_WRIST
-from g1.teleop import Teleop, CALIB_PATH as TELEOP_CALIB_PATH
+from g1.teleop import Teleop as HandTeleop
+from g1.teleop_classic import Teleop, CALIB_PATH as TELEOP_CALIB_PATH
 from g1.teleop_calibration import TeleopCalibrator, describe
 from g1.video import VideoSender
 from g1.vision import open_camera, PoseFinder, draw_body, LatestFrame, put
@@ -45,8 +48,6 @@ def parse_args():
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port of the player")
     parser.add_argument("--mirror", action="store_true",
                         help="teleop: robot mirrors you (your left arm moves its right arm)")
-    parser.add_argument("--hand", action="store_true",
-                        help="teleop: start in hand mode (the robot's hand goes where yours is; h switches)")
     parser.add_argument("--model", choices=["lite", "full", "heavy"], default="full",
                         help="pose model: lite = fastest, full = default, heavy = most accurate")
     parser.add_argument("--camera", type=int, default=0,
@@ -91,7 +92,8 @@ def main():
     video = None if args.no_video else VideoSender(sock)
     print(f"Mode: {args.mode}")
 
-    tele = Teleop(mirror_arms=args.mirror, hand_mode=args.hand) if teleop_mode else None
+    tele = Teleop(mirror_arms=args.mirror) if teleop_mode else None
+    hand_mode = False  # the player asks for it (its --hand), see below
     if tele is not None and tele.calib:
         print(f"Loaded teleop calibration from {TELEOP_CALIB_PATH}:")
         for line in describe(tele.calib):
@@ -137,6 +139,15 @@ def main():
         address, player_text = player.get()
 
         calib_text = None
+        if teleop_mode and (player.mode(address) == "hand") != hand_mode:
+            # The player was (re)started with or without --hand: a fresh start
+            # in that mode, nothing carried over from the other one.
+            hand_mode = not hand_mode
+            calibrator = None
+            tele = (HandTeleop(mirror_arms=args.mirror, hand_mode=True) if hand_mode
+                    else Teleop(mirror_arms=args.mirror))
+            print("Teleop: " + ("hand mode (the player's --hand) - the robot's hand goes where "
+                                "yours is" if hand_mode else "arm shape - the robot copies your arm"))
         if teleop_mode:
             # Teleoperation: send the arm angles every frame.
             angles = tele.update(lm, world, now)
@@ -149,13 +160,13 @@ def main():
             msg = TELEOP_PREFIX + json.dumps(data)
             if address:
                 sock.sendto(msg.encode("utf-8"), address)
-            top_text = calib_text or ("TELEOP - hand" if tele.hand_mode else "TELEOP - arm shape")
+            top_text = calib_text or ("TELEOP - hand" if hand_mode else "TELEOP")
             extra = [f"robot L {fmt_angles(angles['L'])} | R {fmt_angles(angles['R'])}"
                      "  (pitch roll yaw elbow, deg)"]
             status = ("c = cancel calibration" if calibrator is not None
-                      else "hand mode (no calibration needed), h = arm shape" if tele.hand_mode
-                      else "teleop calibrated (x = delete), h = hand mode" if tele.calib
-                      else "teleop not calibrated, h = hand mode")
+                      else "hand mode (no calibration needed)" if hand_mode
+                      else "teleop calibrated (x = delete)" if tele.calib
+                      else "teleop not calibrated")
         else:
             if calibrator is not None:
                 calib_text = calibrator.update(f, now)
@@ -190,18 +201,14 @@ def main():
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):
             break
-        if key == ord("h") and teleop_mode and calibrator is None:
-            tele.hand_mode = not tele.hand_mode
-            print("Teleop: " + ("hand mode - the robot's hand goes where yours is" if tele.hand_mode
-                                else "arm shape mode - the robot copies your arm's shape"))
-        if key == ord("c") and teleop_mode and tele.hand_mode:
-            print("Calibration is for arm shape mode - press h first")
+        if key == ord("c") and teleop_mode and hand_mode:
+            print("Calibration is for arm shape mode (a player without --hand)")
         elif key == ord("c") and calibrator is None:
             calibrator = TeleopCalibrator(tele, now) if teleop_mode else Calibrator(now)
         elif key == ord("c") and teleop_mode:
             calibrator = None
             print("Teleop calibration cancelled")
-        if key == ord("x") and teleop_mode and calibrator is None:
+        if key == ord("x") and teleop_mode and calibrator is None and not hand_mode:
             tele.calib = None
             if os.path.exists(TELEOP_CALIB_PATH):
                 os.remove(TELEOP_CALIB_PATH)
