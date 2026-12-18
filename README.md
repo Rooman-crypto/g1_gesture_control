@@ -21,9 +21,11 @@ python3 player.py --sim --policy policy.onnx
                                    #   (needs: pip install onnxruntime numpy)
 python3 player.py --robot eth0 --hanging --policy policy.onnx
                                    # the same on the real robot, ONLY on the gantry:
-                                   #   START on the remote starts it; a joint too fast,
-                                   #   a tilt over 20 degrees or lost robot state
-                                   #   switches it to damping mode
+                                   #   START on the remote starts it, X stops it; a joint
+                                   #   too fast, a tilt over 20 degrees or lost robot
+                                   #   state switches it to damping mode
+                                   # remote in hanging mode: A = teleop on, B = teleop off
+                                   #   (with --policy teleop starts off)
                                    # --imu-pitch DEG: the IMU reads DEG (+ = forward)
                                    #   when the robot is upright; the policy gets it corrected
                                    # stop: SELECT on the remote, Ctrl+C or the dashboard -> damping mode

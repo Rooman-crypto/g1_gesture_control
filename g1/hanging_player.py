@@ -8,16 +8,20 @@ The legs and waist are held where they hang. Stop: SELECT on the remote or
 Ctrl+C or "damping mode" on the dashboard - the robot switches to damping
 mode (all joints soft), which is harmless while it hangs.
 
+The remote's buttons: A = teleop on, B = teleop off (the arms go back to
+rest), SELECT = damping mode; with --policy also START = start the policy,
+X = stop it (the legs hold the default pose).
+
 With --policy FILE.onnx the trained policy balances the legs and the waist
 (see policy_legs.py). The robot still hangs from the gantry: it only lets the
 feet carry the weight while the rope is ready to catch it. The legs move to
 the policy's default pose and hold it; START on the remote (or the dashboard)
-starts the policy. Any guard (joint too fast, tilt over 20 degrees, robot
+starts the policy. Teleop starts off: A on the remote (or the dashboard)
+turns it on once the policy stands. Any guard (joint too fast, tilt over 20 degrees, robot
 state not arriving, a bad policy output) switches the whole robot to damping
 mode and ends the player.
 """
 
-import struct
 import threading
 import time
 
@@ -32,31 +36,15 @@ from .battery import Battery
 from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
+from .remote import Presses, held, remote_keys
 from .sim_poses import REST_POSE
 from .sim_player import (SimArms, send, arm_kp, arm_dq, block_reason, KP, KD, NUM_MOTORS, ARM_START,
                          CONTROL_DT, MONITOR_EVERY)
 
-SELECT_BIT = 3       # the remote's SELECT button in wireless_remote (as in unitree_rl_gym)
-START_BIT = 2        # the remote's START button
 STATE_LATE_SEC = 0.05  # with a policy: no robot state for this long = stop (it arrives 500 times a second)
 RAMP_SEC = 2.0       # stiffness grows from 0 to full in this time: no jerk at the start
 DAMP_KD = 8.0        # damping when stopping (Unitree's create_damping_cmd)
 DAMP_SEC = 1.0       # keep sending the damping command this long
-
-
-def remote_keys(msg):
-    """The remote's buttons: wireless_remote bytes 2-3."""
-    return struct.unpack("<H", bytes(msg.wireless_remote[2:4]))[0]
-
-
-def select_pressed(msg):
-    """True while SELECT is held on the remote."""
-    return bool(remote_keys(msg) & (1 << SELECT_BIT))
-
-
-def start_pressed(msg):
-    """True while START is held on the remote."""
-    return bool(remote_keys(msg) & (1 << START_BIT))
 
 
 POLICY_CHECKLIST = """
@@ -68,7 +56,8 @@ POLICY on the REAL ROBOT - the policy moves the legs. Before you go on:
   - this policy stood and turned well in the sim (player.py --sim --policy)
 Steps: the legs move to the policy's pose (4 s) while it hangs; lower it until
 the feet are flat on the floor and the rope is just slack; START on the remote
-starts the policy. First runs: arms resting (no teleop), no turning."""
+starts the policy, X stops it. Teleop is off until A on the remote (B turns
+it off again). First runs: arms resting (no teleop), no turning."""
 
 
 def release_controller():
@@ -152,11 +141,16 @@ def run_hanging(args):
     legs_kp, legs_kd = list(kp_all[:ARM_START]), list(kd_all[:ARM_START])
 
     player = SimArms(start_q[ARM_START:], args.speed, rest)
+    player.paused = policy is not None  # with a policy, teleop waits for A on the remote
     start_inputs(player, args.port, hand=args.hand)
     damp = threading.Event()  # set by the dashboard's "damping mode" button
     Dashboard("hanging", monitor, player, args.dashboard, damp=damp.set, legs=legs).start()
     print("STOP: SELECT on the remote, Ctrl+C here or 'damping mode' on the dashboard "
           "- the robot switches to damping mode.")
+    print("Remote: A = teleop on, B = teleop off" + (", START = start the policy, X = stop it"
+                                                    if policy is not None else ""))
+    presses = Presses()
+    presses.update(remote_keys(state["msg"]))  # a button already held at the start doesn't count
 
     cmd = unitree_hg_msg_dds__LowCmd_()
     crc = CRC()
@@ -166,9 +160,17 @@ def run_hanging(args):
         while True:
             monitor.loop.tick()
             now = time.perf_counter()
-            if select_pressed(state["msg"]):
+            keys = remote_keys(state["msg"])
+            if held(keys, "SELECT"):
                 event("SELECT pressed on the remote")
                 break
+            pressed = presses.update(keys)
+            if "A" in pressed and player.paused:
+                player.paused = False
+                event("[remote] A: teleop on")
+            if "B" in pressed and not player.paused:
+                player.paused = True
+                event("[remote] B: teleop off - the arms go back to rest")
             if damp.is_set():
                 event("Damping mode pressed on the dashboard")
                 break
@@ -179,8 +181,10 @@ def run_hanging(args):
                     event(f"[policy] STOP: no robot state for {(now - state['time']) * 1000:.0f} ms", "warn")
                     break
                 msg = state["msg"]
-                if start_pressed(msg) and legs.state == "ready":
+                if "START" in pressed and legs.state == "ready":
                     event(f"[remote] {legs.start()}")
+                if "X" in pressed and legs.state == "policy":
+                    event(f"[remote] {legs.stop()}")
                 q = [msg.motor_state[i].q for i in range(NUM_MOTORS)]
                 dq = [msg.motor_state[i].dq for i in range(NUM_MOTORS)]
                 hold, legs_kp, legs_kd = legs.step(
