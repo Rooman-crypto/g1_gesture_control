@@ -42,6 +42,31 @@ def projected_gravity(quat):
             -(1.0 - 2.0 * (x * x + y * y))]
 
 
+def imu_correction(pitch_deg):
+    """The rotation that undoes an IMU reading `pitch_deg` (degrees, + = forward,
+    like the robot's rpy) when the robot is really upright, as a quaternion
+    (w, x, y, z). Use with `correct_imu`."""
+    a = math.radians(-pitch_deg) / 2
+    return (math.cos(a), 0.0, math.sin(a), 0.0)
+
+
+def correct_imu(quat, gyro, fix):
+    """The IMU's orientation and gyro with its mounting / calibration error `fix`
+    (from imu_correction) taken out: orientation = quat * fix, and the gyro turned
+    into the corrected body frame."""
+    w1, x1, y1, z1 = quat
+    w2, x2, y2, z2 = fix
+    q = (w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+         w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+         w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+         w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2)
+    # gyro in the corrected frame: rotate it by the inverse of fix (a turn about y)
+    c = w2 * w2 - y2 * y2   # cos of the angle
+    s = 2 * w2 * y2         # sin of the angle
+    gx, gy, gz = gyro
+    return list(q), [c * gx - s * gz, gy, s * gx + c * gz]
+
+
 def tilt_degrees(gravity):
     """How far the body leans from upright, in degrees."""
     gz = max(-1.0, min(1.0, -gravity[2] / max(1e-9, math.sqrt(sum(g * g for g in gravity)))))

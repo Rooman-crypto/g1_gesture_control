@@ -181,7 +181,7 @@ def run_sim(args):
         from .policy_legs import PolicyLegs
         policy = Policy(args.policy)
         print(f"Policy: {args.policy} - it balances the legs and the waist, teleop moves the arms.")
-        legs = PolicyLegs(policy, start_q, CONTROL_DT)
+        legs = PolicyLegs(policy, start_q, CONTROL_DT, imu_pitch=getattr(args, "imu_pitch", 0.0))
         kp, kd = policy.kp, policy.kd  # the gains it was trained with, arms too
         rest = policy.default[ARM_START:]  # the arms rest where they did in training
         monitor.stall.set_arm_kp(policy.kp[ARM_START:])  # soft arms sag more: not "stuck"

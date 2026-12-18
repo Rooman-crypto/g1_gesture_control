@@ -142,7 +142,10 @@ def run_hanging(args):
     kp_all, kd_all, rest = KP, KD, REST_POSE
     if policy is not None:
         from .policy_legs import PolicyLegs
-        legs = PolicyLegs(policy, start_q, CONTROL_DT, robot=True)
+        legs = PolicyLegs(policy, start_q, CONTROL_DT, robot=True,
+                          imu_pitch=getattr(args, "imu_pitch", 0.0))
+        if legs.imu_fix is not None:
+            print(f"IMU pitch correction: it reads {args.imu_pitch:+.1f} degrees when upright.")
         kp_all, kd_all = policy.kp, policy.kd  # the gains it was trained with, arms too
         rest = policy.default[ARM_START:]      # the arms rest where they did in training
         monitor.stall.set_arm_kp(policy.kp[ARM_START:])  # soft arms sag more: not "stuck"

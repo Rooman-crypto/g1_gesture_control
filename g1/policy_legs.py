@@ -27,7 +27,8 @@ import math
 import threading
 
 from .events import event
-from .policy import NUM_ACTIONS, POLICY_DT, TURN_MAX, FALLEN_TILT, projected_gravity, tilt_degrees
+from .policy import (NUM_ACTIONS, POLICY_DT, TURN_MAX, FALLEN_TILT, projected_gravity, tilt_degrees,
+                     imu_correction, correct_imu)
 
 STAND_UP_SEC = 2.0   # s: the move to the default pose (sim)
 ROBOT_STAND_UP_SEC = 4.0  # s: the same on the real robot: slower
@@ -65,10 +66,14 @@ def clamp_to_limits(targets):
 
 
 class PolicyLegs:
-    def __init__(self, policy, start_q, control_dt, robot=False):
+    def __init__(self, policy, start_q, control_dt, robot=False, imu_pitch=0.0):
         """policy: a policy.Policy. start_q: the 29 joint angles now.
-        robot: the real robot (no automatic start or restart, stricter guards)."""
+        robot: the real robot (no automatic start or restart, stricter guards).
+        imu_pitch: degrees the IMU reads when the robot is really upright (its
+        mounting or calibration error; + = forward). Taken out of what the policy
+        and the tilt guard see."""
         self.policy = policy
+        self.imu_fix = imu_correction(imu_pitch) if imu_pitch else None
         self.dt = control_dt
         self.robot = robot
         self.every = max(1, round(POLICY_DT / control_dt))  # control ticks per policy step
@@ -146,6 +151,8 @@ class PolicyLegs:
         """One control tick: (targets, kp, kd) for the 15 leg and waist motors.
         gyro, quat: the pelvis IMU (quat w, x, y, z); q, dq: the 29 joints;
         arm_targets: the 29-motor target list (its arm part is what the arms are sent)."""
+        if self.imu_fix is not None:
+            quat, gyro = correct_imu(quat, gyro, self.imu_fix)
         self.tilt = tilt_degrees(projected_gravity(quat))
         self.yaw_rate += YAW_SMOOTH * (gyro[2] - self.yaw_rate)
         kp = self.policy.kp[:NUM_ACTIONS]

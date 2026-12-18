@@ -24,6 +24,8 @@ python3 player.py --robot eth0 --hanging --policy policy.onnx
                                    #   START on the remote starts it; a joint too fast,
                                    #   a tilt over 20 degrees or lost robot state
                                    #   switches it to damping mode
+                                   # --imu-pitch DEG: the IMU reads DEG (+ = forward)
+                                   #   when the robot is upright; the policy gets it corrected
                                    # stop: SELECT on the remote, Ctrl+C or the dashboard -> damping mode
 # the player prints a dashboard link (port 8080): open it in any browser
 #   (graphs, a robot figure, logs with zoom, events and notes, loop health,

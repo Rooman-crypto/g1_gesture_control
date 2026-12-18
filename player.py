@@ -64,6 +64,10 @@ def main():
     parser.add_argument("--policy", metavar="FILE.onnx",
                         help="a trained policy balances the legs and the waist "
                              "(sim, or the real robot with --hanging)")
+    parser.add_argument("--imu-pitch", type=float, default=0.0, metavar="DEG",
+                        help="with --policy: the IMU's pitch reading (degrees, + = forward) "
+                             "when the robot is really upright; taken out of what the "
+                             "policy sees (default 0)")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
     parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port to listen on")
@@ -77,6 +81,10 @@ def main():
         parser.error("--sim or --robot, not both")
     if args.sim and args.hanging:
         parser.error("--hanging is for the real robot")
+    if args.imu_pitch and not args.policy:
+        parser.error("--imu-pitch only matters with --policy")
+    if abs(args.imu_pitch) > 15:
+        parser.error("--imu-pitch: more than 15 degrees off is not a calibration error")
     if args.policy and args.robot and not args.hanging:
         parser.error("--policy on the real robot only with --hanging (on the gantry)")
     if args.domain == 0 and not args.robot:

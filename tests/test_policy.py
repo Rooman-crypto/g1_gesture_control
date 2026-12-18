@@ -24,6 +24,26 @@ class ObservationTest(unittest.TestCase):
             self.assertAlmostEqual(a, b, places=6)
         self.assertAlmostEqual(tilt_degrees(g), 30.0, places=4)
 
+    def test_imu_pitch_correction(self):
+        from g1.policy import imu_correction, correct_imu
+        # the IMU reads 6 degrees back (pitch -6) while the robot is upright
+        measured = quat_about_y(-6)
+        q, gyro = correct_imu(measured, [0.0, 0.0, 0.5], imu_correction(-6))
+        self.assertAlmostEqual(tilt_degrees(projected_gravity(q)), 0.0, places=6)
+        for a, b in zip(gyro, [0.0, 0.0, 0.5]):  # a turn about the vertical stays one
+            self.assertAlmostEqual(a, b, delta=0.06)
+        # really leaning forward 10 degrees: corrected, it reads 10
+        q, _ = correct_imu(quat_about_y(4), [0, 0, 0], imu_correction(-6))
+        g = projected_gravity(q)
+        self.assertAlmostEqual(tilt_degrees(g), 10.0, places=6)
+        self.assertGreater(g[0], 0)  # forward, like quat_about_y(+10)
+        # facing another way (turned 60 degrees): still upright after the correction
+        w, z = math.cos(math.radians(30)), math.sin(math.radians(30))
+        a, b = measured[0], measured[2]  # measured = rotation about y: (a, 0, b, 0)
+        turned = [w * a, -z * b, w * b, z * a]  # yaw * measured
+        q, _ = correct_imu(turned, [0, 0, 0], imu_correction(-6))
+        self.assertAlmostEqual(tilt_degrees(projected_gravity(q)), 0.0, places=6)
+
     def test_phase_is_zero_when_standing(self):
         self.assertEqual(phase(0.37, 0.0), [0.0, 0.0])
         self.assertEqual(phase(0.37, 0.1), [0.0, 0.0])  # training: <= 0.1 is standing
