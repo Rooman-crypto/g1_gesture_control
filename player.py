@@ -41,10 +41,24 @@ mode (all joints soft).
 """
 
 import argparse
+import hashlib
 
 from g1.dashboard import DEFAULT_PORT as DASHBOARD_PORT
 from g1.gestures import DEFAULT_PORT
 from g1.teleop_follower import TELEOP_SPEED
+
+
+def settings_text(args):
+    """How the player was started, for the log: every option that is set, and
+    the policy file's fingerprint (every export is called policy.onnx)."""
+    parts = [f"{k}={v}" for k, v in sorted(vars(args).items()) if v not in (None, False)]
+    if args.policy:
+        try:
+            with open(args.policy, "rb") as f:
+                parts.append("policy sha256 " + hashlib.sha256(f.read()).hexdigest()[:12])
+        except OSError:
+            pass
+    return "settings: " + " ".join(parts)
 
 
 def main():
@@ -108,6 +122,8 @@ def main():
                 return
             else:
                 print("Found the sim.")
+        from g1.events import event
+        event(settings_text(args))  # the log's first row
         if args.hanging:
             from g1.hanging_player import run_hanging
             run_hanging(args)
