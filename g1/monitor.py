@@ -212,6 +212,9 @@ class Monitor:
 
     def close(self):
         """Print the summary and close the log."""
+        if self.writer and not self.broken and events.since(self.event_n):
+            self.next_log = 0.0  # one last row: the events of the end (why the player stopped)
+            self.tick("stopped")
         if self.state is not None:
             run = time.monotonic() - self.t0
             hot = max(range(NUM_MOTORS), key=lambda i: self.max_temp[i])
