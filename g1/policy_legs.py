@@ -6,7 +6,8 @@ while teleop moves the arms.
                  sim:   the policy takes over by itself
                  robot: "ready" - it holds the pose until you start the policy
                         (START on the remote, or the dashboard)
-  policy       the policy moves them, 50 times a second
+  policy       the policy moves them, 50 times a second (its first
+               START_BLEND_SEC blend in from the held pose: no jerk at the start)
   holding      the policy was stopped: back to the default pose, then "ready"
 
 Guards. Each one stops the policy:
@@ -32,6 +33,7 @@ from .policy import (NUM_ACTIONS, POLICY_DT, TURN_MAX, FALLEN_TILT, projected_gr
 
 STAND_UP_SEC = 2.0   # s: the move to the default pose (sim)
 ROBOT_STAND_UP_SEC = 4.0  # s: the same on the real robot: slower
+START_BLEND_SEC = 0.5  # s: the policy's targets blend in from the held pose this long
 HOLD_SEC = 1.0       # s: the move back to the default pose when the policy is stopped
 UPRIGHT_TILT = 15.0  # degrees: fallen (sim), it stands up again once this upright ...
 UPRIGHT_SEC = 2.0    # ... for this long
@@ -86,6 +88,7 @@ class PolicyLegs:
         self.trip = None     # robot: why the guards stopped it (the player then damps and ends)
         self.tilt = 0.0
         self.yaw_rate = 0.0  # rad/s: how fast the body really turns (pelvis gyro, smoothed)
+        self.held = list(start_q[:NUM_ACTIONS])  # the pose the policy starts from
         self._move_to_default(start_q[:NUM_ACTIONS], "standing up",
                               ROBOT_STAND_UP_SEC if robot else STAND_UP_SEC)
 
@@ -179,8 +182,7 @@ class PolicyLegs:
             event("[policy] stopped: back to the default pose")
             self._move_to_default(self.targets, "holding", HOLD_SEC)
         if self.state == "ready" and request == "start":
-            self.state, self.ticks = "policy", 0
-            self.policy.reset()
+            self._start_policy()
             event("[policy] started: the policy has the legs")
 
         if self.state in ("standing up", "holding"):
@@ -193,8 +195,7 @@ class PolicyLegs:
                     event("[policy] legs ready at the default pose: START on the remote "
                           "or 'Start policy' on the dashboard starts the policy")
                 else:
-                    self.state, self.ticks = "policy", 0
-                    self.policy.reset()
+                    self._start_policy()
                     event("[policy] the policy has the legs now")
         elif self.state == "policy":
             if self.ticks % self.every == 0:
@@ -206,4 +207,13 @@ class PolicyLegs:
                     return list(q[:NUM_ACTIONS]), [0.0] * NUM_ACTIONS, kd
                 self.targets = targets
             self.ticks += 1
+            blend = self.ticks * self.dt / START_BLEND_SEC
+            if blend < 1.0:
+                w = smooth(blend)
+                return clamp_to_limits([h + (t - h) * w for h, t in zip(self.held, self.targets)]), kp, kd
         return clamp_to_limits(self.targets), kp, kd
+
+    def _start_policy(self):
+        self.state, self.ticks = "policy", 0
+        self.held = list(self.targets)
+        self.policy.reset()

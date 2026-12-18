@@ -4,7 +4,7 @@ import unittest
 
 from g1.policy import (ARM_COMMAND_IDS, observation, phase, projected_gravity, tilt_degrees,
                        PHASE_PERIOD)
-from g1.policy_legs import (PolicyLegs, STAND_UP_SEC, UPRIGHT_SEC, ROBOT_STAND_UP_SEC,
+from g1.policy_legs import (PolicyLegs, STAND_UP_SEC, START_BLEND_SEC, UPRIGHT_SEC, ROBOT_STAND_UP_SEC,
                             HOLD_SEC, LIMITS)
 
 POLICY_FILE = os.environ.get("G1_POLICY", "D:/g1_teleop_v3/policy.onnx")
@@ -109,8 +109,11 @@ class PolicyLegsTest(unittest.TestCase):
         p.steps = 0
         targets, kp, _ = self.run_ticks(legs, 100)    # 0.2 s
         self.assertEqual(p.steps, 10)
-        self.assertEqual(targets, [0.2] * 15)
+        held = legs.held[0]
+        self.assertTrue(held < targets[0] < 0.2)      # still blending in from the held pose
         self.assertEqual(kp, [50.0] * 15)
+        targets, _, _ = self.run_ticks(legs, int(START_BLEND_SEC / self.DT))
+        self.assertEqual(targets, [0.2] * 15)         # blended in: the policy's own targets
 
     def test_fall_makes_legs_soft_and_upright_restarts(self):
         legs = PolicyLegs(FakePolicy(), [0.0] * 29, self.DT)
