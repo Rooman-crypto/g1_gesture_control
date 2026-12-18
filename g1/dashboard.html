@@ -1136,8 +1136,18 @@ function buildControls() {
     } catch (e) { $("ctlmsg").textContent = "player not reachable"; }
   };
   $("damp").hidden = !info.can_damp;
-  $("damp").onclick = () => {
-    if (confirm("Switch the robot to damping mode (all joints soft)? This ends the player.")) control({ do: "damp" });
+  // Click twice within 3 s. No confirm() box: a browser may block those, and the click silently did nothing.
+  const damp = $("damp"), dampText = damp.textContent;
+  let armed = null;
+  damp.onclick = () => {
+    if (armed === null) {
+      damp.textContent = "CLICK AGAIN: damping mode, ends the player";
+      armed = setTimeout(() => { damp.textContent = dampText; armed = null; }, 3000);
+      return;
+    }
+    clearTimeout(armed); armed = null;
+    damp.textContent = dampText;
+    control({ do: "damp" });
   };
 }
 // ---------- turning (sim with --policy) ----------
