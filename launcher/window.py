@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from launcher.command import camera_commands, player_commands, start
+from launcher.style import apply_style
 
 
 class LauncherWindow(tk.Tk):
@@ -41,22 +42,34 @@ class LauncherWindow(tk.Tk):
             },
         }
         self.title("G1 launcher")
+        apply_style(self)
+        ttk.Label(self, text="G1 launcher", style="Title.TLabel").grid(
+            row=0, column=0, sticky="w", padx=10, pady=(15, 5)
+        )
         self.vars = {}
         self.fields = {}
 
         start_functions = {"ROBOT": self.start_robot, "CAMERA": self.start_camera}
         for column, (section, arguments) in enumerate(self.defaults.items()):
-            self.columnconfigure(column, weight=1)  # the sections stretch with the window
-            for row, (name, (default, widget, options)) in enumerate(arguments.items()):
+            self.columnconfigure(column, weight=1, minsize=300)  # stretch with the window
+            ttk.Label(self, text=section, style="Section.TLabel").grid(
+                row=1, column=column, sticky="w", padx=10, pady=5
+            )
+            for row, (name, (default, widget, options)) in enumerate(
+                arguments.items(), start=2  # below the title and the section's name
+            ):
                 frame = ttk.LabelFrame(self, text=name, padding=10)
                 frame.grid(row=row, column=column, sticky="ew", padx=10, pady=5)
                 self.build_argument_widget(frame, name, default, widget, options)
             submit_btn = ttk.Button(
                 self,
+                style="Start.TButton",
                 text=f"Start {section.lower()}",
                 command=start_functions[section],
             )
-            submit_btn.grid(row=len(arguments), column=column, padx=10, pady=5)
+            submit_btn.grid(
+                row=len(arguments) + 2, column=column, sticky="ew", padx=10, pady=(5, 15)
+            )
 
         self.vars["mode"].trace_add("write", self.mode_changed)
         self.vars["hanging"].trace_add("write", self.mode_changed)
