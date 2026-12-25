@@ -93,6 +93,9 @@ def make_shapes(root, style):
                          border=8, padding=(0, 2, 7, 2), sticky="nsew")
     button("Round.button", BUTTON, BUTTON_HOVER, BORDER)
     button("Start.button", BLUE, BLUE_HOVER, BLUE)
+    style.element_create("Choice.button", "image", box(CARD, CARD),  # invisible until chosen
+                         ("selected", box(BUTTON, BLUE)), ("active", box(BUTTON_HOVER, BORDER)),
+                         ("focus", box(CARD, BLUE)), border=8, padding=0, sticky="nsew")
     arrow("Round.downarrow", [(3, 5), (7, 9), (11, 5)])
     arrow("Round.uparrow", [(3, 9), (7, 5), (11, 9)])
 
@@ -125,6 +128,7 @@ def make_layouts(style):
             ("Round.downarrow", {"side": "bottom", "sticky": "e"})]}), text("Spinbox")]})])
     style.layout("TButton", button("Round.button"))
     style.layout("Start.TButton", button("Start.button"))
+    style.layout("Choice.TRadiobutton", button("Choice.button"))
     style.layout("TCheckbutton", [("Round.indicator", {"side": "left", "sticky": ""})])
 
 
@@ -155,6 +159,8 @@ def apply_style(root):
     look("TButton", CARD, foreground=TEXT, font=normal, padding=(12, 6), anchor="center")
     look("Footer.TButton", BG)
     look("Start.TButton", CARD, foreground=BG, font=(family, 11, "bold"), padding=(12, 9))
+    look("Choice.TRadiobutton", CARD, foreground=DIM, font=normal, padding=(10, 5))
+    style.map("Choice.TRadiobutton", foreground=[("selected", TEXT), ("active", TEXT)])
     for field in ("TEntry", "TCombobox", "TSpinbox"):
         look(field, CARD, foreground=TEXT, insertcolor=TEXT, padding=(9, 5, 4, 5),
              selectbackground=BLUE, selectforeground=BG)

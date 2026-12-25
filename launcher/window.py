@@ -103,16 +103,18 @@ class LauncherWindow(tk.Tk):
         save_btn = ttk.Button(header, command=self.save_preset)
         delete_btn = ttk.Button(header, command=self.delete_preset)
         self.language = tk.StringVar(value="English")
-        language_box = ttk.Combobox(
-            header, textvariable=self.language, values=list(LANGUAGES), state="readonly", width=8
-        )
+        languages = ttk.Frame(header, style="Header.TFrame")
+        for column, name in enumerate(LANGUAGES):  # one button each, the chosen one is lit
+            ttk.Radiobutton(
+                languages, text=name, value=name, variable=self.language, style="Choice.TRadiobutton"
+            ).grid(row=0, column=column, padx=(4, 0))
 
         title.grid(row=0, column=0, sticky="w")
         preset_label.grid(row=0, column=2, padx=(24, 8))
         self.preset_box.grid(row=0, column=3)
         save_btn.grid(row=0, column=4, padx=(8, 0))
         delete_btn.grid(row=0, column=5, padx=(8, 0))
-        language_box.grid(row=0, column=6, padx=(24, 0))
+        languages.grid(row=0, column=6, padx=(20, 0))
         self.translated += [
             (title, "title"),
             (preset_label, "preset"),
