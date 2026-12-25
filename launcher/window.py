@@ -3,6 +3,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from launcher.command import camera_commands, player_commands, start
 from launcher.style import apply_style
+from launcher.texts import LANGUAGES, t
 
 
 class LauncherWindow(tk.Tk):
@@ -41,32 +42,40 @@ class LauncherWindow(tk.Tk):
                 "mirror": (True, ttk.Checkbutton, {}),
             },
         }
-        self.title("G1 launcher")
         apply_style(self)
-        ttk.Label(self, text="G1 launcher", style="Title.TLabel").grid(
-            row=0, column=0, sticky="w", padx=10, pady=(15, 5)
+        self.translated = []  # (widget, text key): what changes with the language
+        title = ttk.Label(self, style="Title.TLabel")
+        title.grid(row=0, column=0, sticky="w", padx=10, pady=(15, 5))
+        self.translated.append((title, "title"))
+
+        self.language = tk.StringVar(value="English")
+        language_box = ttk.Combobox(
+            self, textvariable=self.language, values=list(LANGUAGES), state="readonly", width=9
         )
+        language_box.grid(row=0, column=1, sticky="e", padx=10, pady=(15, 5))
+        self.language.trace_add("write", self.language_changed)
         self.vars = {}
         self.fields = {}
 
         start_functions = {"ROBOT": self.start_robot, "CAMERA": self.start_camera}
         for column, (section, arguments) in enumerate(self.defaults.items()):
             self.columnconfigure(column, weight=1, minsize=300)  # stretch with the window
-            ttk.Label(self, text=section, style="Section.TLabel").grid(
-                row=1, column=column, sticky="w", padx=10, pady=5
-            )
+            section_label = ttk.Label(self, style="Section.TLabel")
+            section_label.grid(row=1, column=column, sticky="w", padx=10, pady=5)
+            self.translated.append((section_label, section))
             for row, (name, (default, widget, options)) in enumerate(
                 arguments.items(), start=2  # below the title and the section's name
             ):
-                frame = ttk.LabelFrame(self, text=name, padding=10)
+                frame = ttk.LabelFrame(self, padding=10)
+                self.translated.append((frame, name))
                 frame.grid(row=row, column=column, sticky="ew", padx=10, pady=5)
                 self.build_argument_widget(frame, name, default, widget, options)
             submit_btn = ttk.Button(
                 self,
                 style="Start.TButton",
-                text=f"Start {section.lower()}",
                 command=start_functions[section],
             )
+            self.translated.append((submit_btn, f"start_{section}"))
             submit_btn.grid(
                 row=len(arguments) + 2, column=column, sticky="ew", padx=10, pady=(5, 15)
             )
@@ -74,6 +83,15 @@ class LauncherWindow(tk.Tk):
         self.vars["mode"].trace_add("write", self.mode_changed)
         self.vars["hanging"].trace_add("write", self.mode_changed)
         self.mode_changed()
+        self.language_changed()
+
+    def text(self, key):
+        return t(key, LANGUAGES[self.language.get()])
+
+    def language_changed(self, *args):
+        self.title(self.text("title"))
+        for widget, key in self.translated:
+            widget.config(text=self.text(key))
 
     def return_values(self, section):
         return {name: self.vars[name].get() for name in self.defaults[section]}
@@ -81,7 +99,7 @@ class LauncherWindow(tk.Tk):
     def start_robot(self):
         values = self.return_values("ROBOT")
         if values["mode"] == "robot" and values["iface"].strip() == "":
-            messagebox.showerror("G1 launcher", "Fill in iface: the network the robot is on.")
+            messagebox.showerror(self.text("title"), self.text("iface_missing"))
             return
         self.run(player_commands(values))
 
@@ -92,7 +110,7 @@ class LauncherWindow(tk.Tk):
         try:
             start(cmd)
         except OSError as error:
-            messagebox.showerror("G1 launcher", str(error))
+            messagebox.showerror(self.text("title"), f"{self.text('start_failed')} {error}")
 
     def build_argument_widget(self, frame, name, default, widget, options):
         frame.columnconfigure(0, weight=1)
@@ -103,9 +121,8 @@ class LauncherWindow(tk.Tk):
         elif widget == "file":
             var = tk.StringVar(value=default)
             field = ttk.Entry(frame, textvariable=var)
-            self.browse_btn = ttk.Button(
-                frame, text="Browse", command=lambda: self.browse(var)
-            )
+            self.browse_btn = ttk.Button(frame, command=lambda: self.browse(var))
+            self.translated.append((self.browse_btn, "browse"))
             self.browse_btn.grid(row=0, column=1, padx=5)
         else:  # Combobox, Entry or Spinbox
             var = tk.StringVar(value=default)
@@ -116,7 +133,7 @@ class LauncherWindow(tk.Tk):
         self.fields[name] = field
 
     def browse(self, var):
-        path = filedialog.askopenfilename(filetypes=[("Policy", "*.onnx")])
+        path = filedialog.askopenfilename(filetypes=[(self.text("policy_files"), "*.onnx")])
         if path:  # empty if the user pressed Cancel
             var.set(path)
 
