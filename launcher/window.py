@@ -1,5 +1,7 @@
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
+
+from launcher.command import camera_commands, player_commands, start
 
 
 class LauncherWindow(tk.Tk):
@@ -42,6 +44,7 @@ class LauncherWindow(tk.Tk):
         self.vars = {}
         self.fields = {}
 
+        start_functions = {"ROBOT": self.start_robot, "CAMERA": self.start_camera}
         for column, (section, arguments) in enumerate(self.defaults.items()):
             self.columnconfigure(column, weight=1)  # the sections stretch with the window
             for row, (name, (default, widget, options)) in enumerate(arguments.items()):
@@ -51,7 +54,7 @@ class LauncherWindow(tk.Tk):
             submit_btn = ttk.Button(
                 self,
                 text=f"Start {section.lower()}",
-                command=lambda s=section: self.return_values(s),
+                command=start_functions[section],
             )
             submit_btn.grid(row=len(arguments), column=column, padx=10, pady=5)
 
@@ -60,9 +63,23 @@ class LauncherWindow(tk.Tk):
         self.mode_changed()
 
     def return_values(self, section):
-        values = {name: self.vars[name].get() for name in self.defaults[section]}
-        print(values)
-        return values
+        return {name: self.vars[name].get() for name in self.defaults[section]}
+
+    def start_robot(self):
+        values = self.return_values("ROBOT")
+        if values["mode"] == "robot" and values["iface"].strip() == "":
+            messagebox.showerror("G1 launcher", "Fill in iface: the network the robot is on.")
+            return
+        self.run(player_commands(values))
+
+    def start_camera(self):
+        self.run(camera_commands(self.return_values("CAMERA")))
+
+    def run(self, cmd):
+        try:
+            start(cmd)
+        except OSError as error:
+            messagebox.showerror("G1 launcher", str(error))
 
     def build_argument_widget(self, frame, name, default, widget, options):
         frame.columnconfigure(0, weight=1)
@@ -103,7 +120,3 @@ class LauncherWindow(tk.Tk):
         self.fields["policy"].config(state=state)
         self.fields["imu-pitch"].config(state=state)
         self.browse_btn.config(state=state)
-
-
-if __name__ == "__main__":
-    LauncherWindow().mainloop()
