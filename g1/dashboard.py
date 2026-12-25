@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import events
 from .events import event
+from .battery import SOC_EMPTY, SOC_LOW
 from .inputs import CAMERA
 from .monitor import JOINT_NAMES, LOGS_DIR, TEMP_WARN, TEMP_STOP, VOLT_WARN
 from .netinfo import interfaces
@@ -86,6 +87,7 @@ class Dashboard:
             self.send_json(req, {
                 "kind": self.kind, "joints": JOINT_NAMES,
                 "temp_warn": TEMP_WARN, "temp_stop": TEMP_STOP, "volt_warn": VOLT_WARN,
+                "soc_low": SOC_LOW, "soc_empty": SOC_EMPTY,
                 "gestures": self.arms.available, "can_damp": self.damp is not None,
                 "speed_range": SPEED_RANGE, "limits": LIMITS,
                 "policy": self.legs is not None,

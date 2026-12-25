@@ -109,6 +109,10 @@
   .stuck { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #3a3119; color: #f3d27c;
            display: flex; gap: 10px; align-items: center; font-size: 13px; }
   .stuck span { flex: 1; }
+  #lowbatt { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50; display: flex;
+             gap: 14px; align-items: center; padding: 12px 18px; border-radius: 10px; font-size: 16px;
+             font-weight: 600; background: #3a3119; color: #f3d27c; box-shadow: 0 6px 24px #000a; }
+  #lowbatt.empty { background: #5a1f25; color: #ffc9cc; }
   .arms { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .arms label.use { display: block; margin-bottom: 4px; font-weight: 600; }
   .slider { display: grid; grid-template-columns: 1fr 42px; font-size: 12px; color: var(--dim); }
@@ -171,6 +175,7 @@
   <span id="conn" class="pill">connecting…</span>
   <span class="menu"><button id="panels-btn" class="btn">Layout ▾</button><div id="panels" class="menubox" hidden></div></span>
 </header>
+<div id="lowbatt" hidden><span></span><button class="btn">OK</button></div>
 
 <main id="live" class="panes">
   <section class="pane" data-id="camera" data-title="Camera" data-w="5" data-h="7">
@@ -1077,7 +1082,8 @@ function show(st) {
   else pill("conn", "live", "ok");
   const soc = s.soc != null ? `${s.soc}% · ` : "";
   pill("battery", s.volt || s.soc != null ? `battery ${soc}${s.volt ? s.volt.toFixed(1) + " V" : ""}` : "battery –",
-       (s.volt && s.volt < info.volt_warn) || (s.soc != null && s.soc < 20) ? "bad" : "");
+       (s.volt && s.volt < info.volt_warn) || socLevel(s.soc) === "empty" ? "bad" : socLevel(s.soc) === "low" ? "warn" : "");
+  showLowBattery(s.soc);
   const tilt = Math.max(Math.abs(s.rpy[0]), Math.abs(s.rpy[1])) * DEG;
   pill("tilt", `tilt ${tilt.toFixed(1)}°`, tilt > 10 ? "warn" : "");
   let hot = 0;
@@ -1091,6 +1097,22 @@ function show(st) {
     while (hist.length && hist[0].t < s.t - LIVE_SEC) hist.shift();
     dirty = true;
   }
+}
+
+// ---------- low battery ----------
+function socLevel(soc) {
+  return soc == null ? null : soc <= info.soc_empty ? "empty" : soc <= info.soc_low ? "low" : "ok";
+}
+let battSeen = null;  // the level you clicked OK on: the banner comes back only at a worse one
+function showLowBattery(soc) {
+  const level = socLevel(soc), box = $("lowbatt");
+  if (level === null) return;  // no battery % just now: leave the banner as it is
+  if (level === "ok") battSeen = null;
+  box.hidden = level === "ok" || level === battSeen || (level === "low" && battSeen === "empty");
+  box.className = level;
+  box.firstChild.textContent = level === "empty" ? `Battery almost empty: ${soc}%. Stop now and charge it.`
+                                                 : `Battery low: ${soc}%. Finish soon.`;
+  box.lastChild.onclick = () => { battSeen = level; box.hidden = true; };
 }
 
 // ---------- controls ----------
@@ -1342,7 +1364,7 @@ function summarize(name, rows) {
     p(`hottest: ${info.joints[hot]} ${hotT}°C`, hotT >= info.temp_stop ? "bad" : hotT >= info.temp_warn ? "warn" : "") +
     p(`most tilt ${tilt.toFixed(1)}°`, tilt > 10 ? "warn" : "") +
     (volt == null ? "" : p(`lowest battery ${volt.toFixed(1)} V`, volt < info.volt_warn ? "bad" : "")) +
-    (soc == null ? "" : p(`lowest battery ${soc}%`, soc < 20 ? "bad" : "")) +
+    (soc == null ? "" : p(`lowest battery ${soc}%`, socLevel(soc) === "empty" ? "bad" : socLevel(soc) === "low" ? "warn" : "")) +
     (loop == null ? "" : p(`worst control-loop gap ${loop.toFixed(1)} ms`, loop > 50 ? "warn" : ""));
   box.firstChild.textContent = name;
   if (logMarks.length) {

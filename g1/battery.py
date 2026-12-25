@@ -4,6 +4,9 @@ Which DDS topic the G1 publishes it on isn't documented clearly, so we
 listen on the likely names and use whichever one answers (and say which, in
 the terminal). Only listening: nothing is sent to the robot. If none answers,
 the dashboard keeps showing the voltage only.
+
+Low battery only warns (terminal, log, a banner on the dashboard): nothing
+here ever stops or moves the robot.
 """
 
 import threading
@@ -12,7 +15,21 @@ import time
 from .events import event
 
 TOPICS = ("rt/lf/bmsstate", "rt/bmsstate")  # the likely names
-SOC_WARN = 20  # %: battery low warning
+SOC_LOW = 25   # %: "battery low": finish soon
+SOC_EMPTY = 15  # %: "almost empty": stop now
+
+
+def level(soc):
+    """"ok", "low" or "empty" for a battery %, None when it isn't known."""
+    if soc is None:
+        return None
+    return "empty" if soc <= SOC_EMPTY else "low" if soc <= SOC_LOW else "ok"
+
+
+WARNINGS = {
+    "low": "WARNING: battery low: {}% - finish soon",
+    "empty": "WARNING: battery almost empty: {}% - stop now and charge it",
+}
 
 
 class Battery:
@@ -22,7 +39,7 @@ class Battery:
         self.soc = None     # %, or None while nothing arrived
         self.topic = None   # the topic it came on
         self.time = None    # when (time.monotonic())
-        self.warned = False
+        self.warned = set()  # the levels already warned about: each once a run
         self.subs = []
 
     def start(self):
@@ -53,9 +70,10 @@ class Battery:
             self.soc, self.time = soc, time.monotonic()
         if first:
             event(f"battery: {soc}% (found on topic {topic})")
-        if soc < SOC_WARN and not self.warned:
-            self.warned = True
-            event(f"WARNING: battery low: {soc}%", "warn")
+        now = level(soc)
+        if now in WARNINGS and now not in self.warned:
+            self.warned.add(now)
+            event(WARNINGS[now].format(soc), "warn")
 
     def percent(self):
         """The battery %, or None if nothing arrived in the last 5 s."""
