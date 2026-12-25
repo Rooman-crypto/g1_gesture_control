@@ -12,7 +12,6 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
 from .battery import Battery
-from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
 from .sim_poses import REST_POSE
@@ -140,7 +139,8 @@ class SimArms:
         return pose
 
 
-def run_sim(args):
+def run_sim(args, dashboard):
+    dashboard.waiting("Waiting for the sim (is unitree_mujoco running?)...")
     ChannelFactoryInitialize(args.domain, args.iface)
 
     # Read the robot state once, to know where the joints are right now.
@@ -188,7 +188,7 @@ def run_sim(args):
 
     player = SimArms(start_q[ARM_START:], args.speed, rest)
     start_inputs(player, args.port, hand=args.hand)
-    Dashboard("sim", monitor, player, args.dashboard, legs=legs).start()
+    dashboard.attach("sim", monitor, player, legs=legs)
 
     cmd = unitree_hg_msg_dds__LowCmd_()
     crc = CRC()

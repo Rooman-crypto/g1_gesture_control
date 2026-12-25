@@ -12,7 +12,6 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from .events import event
 from .gestures import NAME_BY_ID
 from .battery import Battery
-from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
 from .sim_player import block_reason
@@ -121,11 +120,13 @@ class RobotArms:
         return "idle" if self.teleop.mode == "off" else f"teleop:{self.teleop.mode}"
 
 
-def run_robot(args):
+def run_robot(args, dashboard):
     print("WARNING: REAL ROBOT. Make sure there are no obstacles around the robot,")
     print("and someone holds the remote, ready to stop it.")
+    dashboard.waiting("REAL ROBOT: clear the space around it, then press Enter in the player's terminal.")
     input("Press Enter to continue, Ctrl+C to cancel...")
 
+    dashboard.waiting("Connecting to the robot...")
     ChannelFactoryInitialize(0, args.robot)
 
     client = G1ArmActionClient()
@@ -147,7 +148,7 @@ def run_robot(args):
 
     arms = RobotArms(ActionPlayer(client, list(NAME_BY_ID.values())), teleop)
     start_inputs(arms, args.port, hand=args.hand)
-    Dashboard("robot", monitor, arms, args.dashboard).start()
+    dashboard.attach("robot", monitor, arms)
     try:
         next_tick = time.perf_counter()
         while True:

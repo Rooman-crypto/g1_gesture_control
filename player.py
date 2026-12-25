@@ -43,7 +43,7 @@ mode (all joints soft).
 import argparse
 import hashlib
 
-from g1.dashboard import DEFAULT_PORT as DASHBOARD_PORT
+from g1.dashboard import DEFAULT_PORT as DASHBOARD_PORT, Dashboard
 from g1.gestures import DEFAULT_PORT
 from g1.teleop_follower import TELEOP_SPEED
 
@@ -103,8 +103,11 @@ def main():
         parser.error("--policy on the real robot only with --hanging (on the gantry)")
     if args.domain == 0 and not args.robot:
         parser.error("domain 0 is the real robot - use --robot IFACE instead")
+    dashboard = Dashboard(args.dashboard)
+    dashboard.start()  # first of all, so the page is there while the player still asks and waits
     try:
         if not args.sim and not args.robot:
+            dashboard.waiting("Looking for the sim or the real robot...")
             from g1.detect import detect
             kind, found = detect(args.domain, args.iface)
             if kind is None:
@@ -126,13 +129,13 @@ def main():
         event(settings_text(args))  # the log's first row
         if args.hanging:
             from g1.hanging_player import run_hanging
-            run_hanging(args)
+            run_hanging(args, dashboard)
         elif args.robot:
             from g1.robot_player import run_robot  # the SDK is only imported when needed
-            run_robot(args)
+            run_robot(args, dashboard)
         else:
             from g1.sim_player import run_sim
-            run_sim(args)
+            run_sim(args, dashboard)
     except KeyboardInterrupt:
         print("Stopped.")
 

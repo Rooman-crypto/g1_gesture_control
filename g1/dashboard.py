@@ -2,6 +2,8 @@
 browser on the network (http://<player's IP>:8080) and control it a little:
 play a gesture, pause teleop, change the teleop speed, move the arms with
 sliders (remote teleop), and in hanging mode switch the robot to damping mode. No mode switching. Python's standard library only.
+It starts before the player does (waiting(): what the player waits for, e.g.
+an answer in the terminal); attach() then gives it the running player.
 If anything goes wrong here, the player keeps running without it."""
 
 import json
@@ -27,18 +29,30 @@ PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html"
 
 
 class Dashboard:
-    def __init__(self, kind, monitor, arms, port=DEFAULT_PORT, damp=None, legs=None):
-        """kind: 'sim', 'robot' or 'hanging'. arms: the player's arms object
+    def __init__(self, port=DEFAULT_PORT):
+        self.port = port
+        self.kind = self.monitor = self.arms = self.damp = self.legs = None
+        self.ready = False       # attach() was called: the player runs
+        self.wait_text = "The player is starting"
+        self.started = time.time()  # with ready: tells an open page that the player changed
+        self.remote_last = -1e9  # when the page last sent arm angles (time.monotonic())
+
+    def waiting(self, text):
+        """What the player waits for before it runs, shown on the page."""
+        self.wait_text = text
+
+    def attach(self, kind, monitor, arms, damp=None, legs=None):
+        """The player runs now: show it and take its controls.
+        kind: 'sim', 'robot' or 'hanging'. arms: the player's arms object
         (mode_text(), available, play(), paused, follower). damp: call it to
         switch the robot to damping mode (hanging mode), or None. legs: the
-        sim's policy legs (set_turn(), status()) with --policy, or None."""
-        self.kind = kind
-        self.legs = legs
-        self.monitor = monitor
-        self.arms = arms
-        self.port = port
-        self.damp = damp
-        self.remote_last = -1e9  # when the page last sent arm angles (time.monotonic())
+        policy's legs (set_turn(), status()) with --policy, or None."""
+        self.kind, self.monitor, self.arms = kind, monitor, arms
+        self.damp, self.legs = damp, legs
+        self.ready = True  # last: the page's requests come from other threads
+
+    def run_id(self):
+        return f"{self.started:.3f}{'' if self.ready else ' waiting'}"
 
     def start(self):
         if not self.port:
@@ -84,11 +98,13 @@ class Dashboard:
             with open(PAGE, "rb") as f:
                 self.send(req, f.read(), "text/html; charset=utf-8")
         elif path == "/api/info":
+            ready = self.ready
             self.send_json(req, {
-                "kind": self.kind, "joints": JOINT_NAMES,
+                "run": self.run_id(),
+                "kind": self.kind if ready else "waiting", "joints": JOINT_NAMES,
                 "temp_warn": TEMP_WARN, "temp_stop": TEMP_STOP, "volt_warn": VOLT_WARN,
                 "soc_low": SOC_LOW, "soc_empty": SOC_EMPTY,
-                "gestures": self.arms.available, "can_damp": self.damp is not None,
+                "gestures": self.arms.available if ready else [], "can_damp": self.damp is not None,
                 "speed_range": SPEED_RANGE, "limits": LIMITS,
                 "policy": self.legs is not None,
                 "turn_max": self.legs.turn_max if self.legs is not None else 0,
@@ -96,7 +112,7 @@ class Dashboard:
         elif path == "/api/state":
             self.send_json(req, self.state())
         elif path == "/api/history":
-            self.send_json(req, self.monitor.recent())
+            self.send_json(req, self.monitor.recent() if self.ready else [])
         elif path == "/camera.mjpg":
             send_video(req)
         elif path == "/api/logs":
@@ -107,11 +123,15 @@ class Dashboard:
             req.send_error(404)
 
     def state(self):
+        if not self.ready:
+            return {"run": self.run_id(), "waiting": self.wait_text,
+                    "events": [dict(e, t=0) for e in events.recent()]}
         now = time.monotonic()
         snap = self.monitor.snapshot
         cam = None if CAMERA["last"] is None else {
             "ago": round(now - CAMERA["last"], 1), "what": CAMERA["what"]}
         return {
+            "run": self.run_id(),
             "activity": self.arms.mode_text(),
             "camera": cam,
             "robot": snap,
@@ -130,6 +150,8 @@ class Dashboard:
 
     def control(self, c):
         """One click on the page: {"do": "play"|"pause"|"speed"|"damp", ...}."""
+        if not self.ready:
+            return {"ok": False, "message": f"not running yet: {self.wait_text}"}
         do = c.get("do")
         if do == "teleop":
             return self.remote_teleop(c)

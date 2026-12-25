@@ -33,7 +33,6 @@ from unitree_sdk2py.utils.crc import CRC
 
 from .events import event
 from .battery import Battery
-from .dashboard import Dashboard
 from .inputs import start_inputs
 from .monitor import Monitor
 from .remote import Presses, held, remote_keys
@@ -79,10 +78,11 @@ def release_controller():
     return False
 
 
-def run_hanging(args):
+def run_hanging(args, dashboard):
     print("HANGING MODE on the REAL ROBOT: Unitree's balance controller gets switched OFF.")
     print("The robot must hang from its gantry or harness with its feet OFF the ground.")
     print("Standing on the floor, it would collapse.")
+    dashboard.waiting('Hang the robot, feet off the ground. Then type "hanging" in the player\'s terminal.')
     if input('Type "hanging" when it hangs: ').strip().lower() != "hanging":
         print("Cancelled - nothing was sent to the robot.")
         return
@@ -91,10 +91,12 @@ def run_hanging(args):
         from .policy import Policy  # numpy and onnxruntime only with a policy
         policy = Policy(args.policy)  # a broken file stops us here, before the robot is touched
         print(POLICY_CHECKLIST)
+        dashboard.waiting('Go through the policy checklist in the player\'s terminal, then type "policy" there.')
         if input('Type "policy" when all of that is true: ').strip().lower() != "policy":
             print("Cancelled - nothing was sent to the robot.")
             return
 
+    dashboard.waiting("Connecting to the robot and switching off Unitree's controller...")
     ChannelFactoryInitialize(0, args.robot)
     if not release_controller():
         print("Could not switch off Unitree's controller - nothing was sent to the robot.")
@@ -144,7 +146,7 @@ def run_hanging(args):
     player.paused = policy is not None  # with a policy, teleop waits for A on the remote
     start_inputs(player, args.port, hand=args.hand)
     damp = threading.Event()  # set by the dashboard's "damping mode" button
-    Dashboard("hanging", monitor, player, args.dashboard, damp=damp.set, legs=legs).start()
+    dashboard.attach("hanging", monitor, player, damp=damp.set, legs=legs)
     print("STOP: SELECT on the remote, Ctrl+C here or 'damping mode' on the dashboard "
           "- the robot switches to damping mode.")
     print("Remote: A = teleop on, B = teleop off" + (", START = start the policy, X = stop it"

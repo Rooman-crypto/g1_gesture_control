@@ -112,6 +112,8 @@
   #lowbatt { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50; display: flex;
              gap: 14px; align-items: center; padding: 12px 18px; border-radius: 10px; font-size: 16px;
              font-weight: 600; background: #3a3119; color: #f3d27c; box-shadow: 0 6px 24px #000a; }
+  #waiting { margin: 0 14px 10px; padding: 14px 18px; border-radius: 10px; font-size: 17px; font-weight: 600;
+             background: #3a3119; color: #f3d27c; }
   #lowbatt.empty { background: #5a1f25; color: #ffc9cc; }
   .arms { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .arms label.use { display: block; margin-bottom: 4px; font-weight: 600; }
@@ -175,6 +177,7 @@
   <span id="conn" class="pill">connecting…</span>
   <span class="menu"><button id="panels-btn" class="btn">Layout ▾</button><div id="panels" class="menubox" hidden></div></span>
 </header>
+<div id="waiting" hidden></div>
 <div id="lowbatt" hidden><span></span><button class="btn">OK</button></div>
 
 <main id="live" class="panes">
@@ -1426,6 +1429,13 @@ $("tab-logs").onclick = () => showTab("logs");
 $("refresh").onclick = loadLogs;
 
 // ---------- polling ----------
+function showWaiting(st) {  // the player waits, e.g. for an answer in its terminal
+  $("waiting").textContent = st.waiting;
+  if ($("waiting").hidden) { $("waiting").hidden = false; fit($("live")); fit($("logs")); }
+  pill("activity", "waiting", "warn");
+  pill("conn", "player started", "ok");
+  fillEvents($("events"), st.events, e => e.clock);
+}
 let busy = false;
 async function poll() {
   if (busy) return;
@@ -1433,7 +1443,7 @@ async function poll() {
   try {
     if (!info) {
       info = await (await fetch("api/info")).json();
-      pill("kind", { sim: "SIM", robot: "ROBOT (standing)", hanging: "HANGING" }[info.kind] || info.kind);
+      pill("kind", { sim: "SIM", robot: "ROBOT (standing)", hanging: "HANGING", waiting: "NOT RUNNING YET" }[info.kind] || info.kind);
       buildTable();
       showSelected();
       buildControls();
@@ -1444,7 +1454,10 @@ async function poll() {
     const asked = performance.now();
     const st = await (await fetch("api/state")).json();
     pageTick(performance.now() - asked);
-    show(st);
+    // The player runs now, or was started again (maybe with other options): load the page anew.
+    if (st.run !== info.run) { location.reload(); return; }
+    if (st.waiting) showWaiting(st);
+    else show(st);
   } catch (e) {
     pill("conn", "player not reachable", "bad");
   } finally {
