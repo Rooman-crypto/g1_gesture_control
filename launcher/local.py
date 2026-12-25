@@ -5,7 +5,7 @@ import json
 from launcher.command import PROJECT_DIR
 
 LOCAL_PATH = PROJECT_DIR / "launcher_local.json"
-LOCAL_FIELDS = ("iface", "camera", "host")  # the arguments that differ between computers
+LOCAL_FIELDS = ("iface", "camera", "resolution", "host")  # the arguments that differ between computers
 
 
 def load_local(path=LOCAL_PATH):
@@ -17,7 +17,7 @@ def load_local(path=LOCAL_PATH):
     if not isinstance(data, dict):
         return {}
     return {key: value for key, value in data.items()
-            if key in LOCAL_FIELDS + ("language",) and isinstance(value, str)}
+            if key in LOCAL_FIELDS + ("language", "preset") and isinstance(value, str)}
 
 
 def save_local(values, path=LOCAL_PATH):

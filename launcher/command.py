@@ -8,6 +8,14 @@ from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent  # where player.py and camera.py are
 
+RESOLUTIONS = {  # the name in the window -> width, height, frames per second
+    "1920x1080, 60 fps": (1920, 1080, 60),
+    "1920x1080, 30 fps": (1920, 1080, 30),
+    "1280x720, 60 fps": (1280, 720, 60),
+    "1280x720, 30 fps": (1280, 720, 30),
+    "640x480, 30 fps": (640, 480, 30),
+}
+
 # terminal programs on Linux and what goes before the command; the first one found is used
 TERMINALS = [
     ("gnome-terminal", "--"),
@@ -17,11 +25,15 @@ TERMINALS = [
 ]
 
 
+def policy_used(values):
+    """Is there a policy, and does the player accept one in this mode?"""
+    # on the robot a policy only works in hanging mode
+    return values["policy"] != "" and (values["mode"] == "sim" or values["hanging"])
+
+
 def player_commands(values):
     """The form's values -> the command that starts the player, as a list."""
     robot = values["mode"] == "robot"
-    # on the robot a policy only works in hanging mode
-    policy_ok = values["policy"] != "" and (not robot or values["hanging"])
 
     cmd = [sys.executable, "player.py"]
     for key, value in values.items():
@@ -33,7 +45,7 @@ def player_commands(values):
             if robot and value:
                 cmd += ["--hanging"]
         elif key in ("policy", "imu-pitch"):
-            if policy_ok:
+            if policy_used(values):
                 cmd += [f"--{key}", value]
         else:
             cmd += [f"--{key}", value]
@@ -48,6 +60,9 @@ def camera_commands(values):
             continue
         elif value is True:  # a checkbox: only its name
             cmd += [f"--{key}"]
+        elif key == "resolution":
+            width, height, fps = RESOLUTIONS[value]
+            cmd += ["--width", str(width), "--height", str(height), "--fps", str(fps)]
         else:
             cmd += [f"--{key}", value]
     return cmd
