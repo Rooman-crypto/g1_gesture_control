@@ -1,10 +1,13 @@
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
 from launcher.command import camera_commands, player_commands, start
 from launcher.local import LOCAL_FIELDS, load_local, save_local
 from launcher.style import apply_style
 from launcher.texts import LANGUAGES, t
+
+DASHBOARD_PORT = 8080  # the player's default --dashboard port
 
 
 class LauncherWindow(tk.Tk):
@@ -89,6 +92,12 @@ class LauncherWindow(tk.Tk):
                 row=len(arguments) + 2, column=column, sticky="ew", padx=10, pady=(5, 15)
             )
 
+        dashboard_btn = ttk.Button(self, command=self.open_dashboard)
+        dashboard_btn.grid(
+            row=self.grid_size()[1], column=0, columnspan=2, sticky="ew", padx=10, pady=(0, 15)
+        )
+        self.translated.append((dashboard_btn, "open_dashboard"))
+
         self.vars["mode"].trace_add("write", self.mode_changed)
         self.vars["hanging"].trace_add("write", self.mode_changed)
         self.mode_changed()
@@ -115,6 +124,12 @@ class LauncherWindow(tk.Tk):
     def start_camera(self):
         values = self.return_values("CAMERA")
         self.run(camera_commands(values), values)
+
+    def open_dashboard(self):
+        """The player's web page. It exists only while the player runs: on this
+        computer, or on the one whose IP is filled in."""
+        host = self.vars["host"].get().strip() or "localhost"
+        webbrowser.open(f"http://{host}:{DASHBOARD_PORT}")
 
     def run(self, cmd, values):
         save_local({name: values[name] for name in LOCAL_FIELDS if name in values})
