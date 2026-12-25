@@ -16,6 +16,8 @@ RESOLUTIONS = {  # the name in the window -> width, height, frames per second
     "640x480, 30 fps": (640, 480, 30),
 }
 
+MODELS = {"fast": "lite", "balanced": "full", "accurate": "heavy"}  # in the window -> --model
+
 # terminal programs on Linux and what goes before the command; the first one found is used
 TERMINALS = [
     ("gnome-terminal", "--"),
@@ -60,6 +62,8 @@ def camera_commands(values):
             continue
         elif value is True:  # a checkbox: only its name
             cmd += [f"--{key}"]
+        elif key == "model":
+            cmd += ["--model", MODELS[value]]
         elif key == "resolution":
             width, height, fps = RESOLUTIONS[value]
             cmd += ["--width", str(width), "--height", str(height), "--fps", str(fps)]

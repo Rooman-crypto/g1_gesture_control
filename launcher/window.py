@@ -4,6 +4,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from launcher.command import (
+    MODELS,
     PROJECT_DIR,
     RESOLUTIONS,
     camera_commands,
@@ -54,9 +55,9 @@ class LauncherWindow(tk.Tk):
                     {"values": list(RESOLUTIONS), "state": "readonly"},
                 ),
                 "model": (
-                    "full",
+                    "balanced",
                     ttk.Combobox,
-                    {"values": ["lite", "full", "heavy"], "state": "readonly"},
+                    {"values": list(MODELS), "state": "readonly"},
                 ),
                 "host": ("", ttk.Entry, {}),
                 "mirror": (True, ttk.Checkbutton, {}),
