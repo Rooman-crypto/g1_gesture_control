@@ -1,7 +1,9 @@
 """The launcher's look: the dashboard's colours, rounded cards, fields and buttons.
 
-ttk can't round corners, so the shapes are small pictures drawn here; ttk
-stretches their middle to the size of the widget and leaves the corners alone."""
+ttk can't round corners, so the shapes are pictures drawn here. ttk keeps their
+corners and fills the rest by REPEATING the picture's middle: a small middle
+means thousands of copies and a slow window, so the boxes are made large (a
+widget smaller than the picture just uses a part of it) and not see-through."""
 
 import base64
 import math
@@ -59,27 +61,59 @@ def picture(root, size, radius=0, fill=None, border=None, stroke=(), stroke_colo
                 alpha = max(alpha, ink)
             rows += bytes(round(c) for c in color) + bytes([round(255 * alpha)])
 
-    def chunk(kind, data):
-        return (struct.pack(">I", len(data)) + kind + data
-                + struct.pack(">I", zlib.crc32(kind + data)))
+    return photo(root, size, size, 6, rows)
 
-    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+def box_picture(root, width, height, radius, fill, border, outside):
+    """A large rounded box with a 1 pixel border; the corners show `outside`,
+    the parent's colour. Only the corners are worked out pixel by pixel."""
+    def pixel(x, y):  # distances from the nearest corner's sides
+        edge = math.hypot(max(radius - x, 0), max(radius - y, 0)) - radius
+        if x >= radius or y >= radius:
+            edge = -min(x, y)
+        cover = max(0.0, min(1.0, 0.5 - edge))
+        inside = max(0.0, min(1.0, -0.5 - edge))
+        return bytes(round(o + cover * (b + inside * (f - b) - o))
+                     for f, b, o in zip(rgb(fill), rgb(border), rgb(outside)))
+
+    corner = radius + 2
+    rows = []
+    for j in range(corner):
+        left = [pixel(i + 0.5, j + 0.5) for i in range(corner)]
+        rows.append(b"\0" + b"".join(left) + left[-1] * (width - 2 * corner)
+                    + b"".join(reversed(left)))
+    middle = [rows[-1]] * (height - 2 * corner)
+    return photo(root, width, height, 2, b"".join(rows + middle + rows[::-1]))
+
+
+def photo(root, width, height, kind, rows):
+    """Pixel rows -> a tkinter picture, by way of a PNG (kind 2 = RGB, 6 = with transparency)."""
+    def chunk(name, data):
+        return (struct.pack(">I", len(data)) + name + data
+                + struct.pack(">I", zlib.crc32(name + data)))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, kind, 0, 0, 0)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+           + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b""))
     image = tk.PhotoImage(master=root, data=base64.b64encode(png))
     root.style_images.append(image)  # tkinter forgets pictures nobody holds on to
     return image
 
 
 def make_shapes(root, style):
-    def box(fill, border, radius=7):
-        return picture(root, 24, radius, fill, border)
+    def box(fill, border, outside=CARD):
+        return box_picture(root, 480, 48, 7, fill, border, outside)
 
-    def button(name, normal, hover, border):
-        style.element_create(name, "image", box(normal, border),
-                             ("disabled", box(CARD, LINE)),
-                             ("active", box(hover, border)),
-                             ("focus", box(normal, TEXT if normal == BLUE else BLUE)),
-                             border=8, padding=0, sticky="nsew")
+    def shape(name, *pictures, padding=0):
+        # width, height: the smallest size; without them a widget can't be smaller than its picture
+        style.element_create(name, "image", *pictures, border=9, width=18, height=18,
+                             padding=padding, sticky="nsew")
+
+    def button(name, normal, hover, border, outside=CARD):
+        shape(name, box(normal, border, outside),
+              ("disabled", box(CARD, LINE, outside)),
+              ("active", box(hover, border, outside)),
+              ("focus", box(normal, TEXT if normal == BLUE else BLUE, outside)))
 
     def arrow(name, points):
         style.element_create(name, "image", picture(root, 14, stroke=points, stroke_color=DIM),
@@ -87,15 +121,16 @@ def make_shapes(root, style):
                              ("active", picture(root, 14, stroke=points, stroke_color=TEXT)),
                              sticky="")
 
-    style.element_create("Card.box", "image", box(CARD, LINE, 10), border=11, sticky="nsew")
-    style.element_create("Round.field", "image", box(FIELD, BORDER),
-                         ("disabled", box(CARD, LINE)), ("focus", box(FIELD, BLUE)),
-                         border=8, padding=(0, 2, 7, 2), sticky="nsew")
+    style.element_create("Card.box", "image", box_picture(root, 600, 600, 10, CARD, LINE, BG),
+                         border=12, width=24, height=24, sticky="nsew")
+    shape("Round.field", box(FIELD, BORDER), ("disabled", box(CARD, LINE)),
+          ("focus", box(FIELD, BLUE)), padding=(0, 2, 7, 2))
     button("Round.button", BUTTON, BUTTON_HOVER, BORDER)
+    button("Footer.button", BUTTON, BUTTON_HOVER, BORDER, BG)
     button("Start.button", BLUE, BLUE_HOVER, BLUE)
-    style.element_create("Choice.button", "image", box(CARD, CARD),  # invisible until chosen
-                         ("selected", box(BUTTON, BLUE)), ("active", box(BUTTON_HOVER, BORDER)),
-                         ("focus", box(CARD, BLUE)), border=8, padding=0, sticky="nsew")
+    shape("Choice.button", box(CARD, CARD),  # invisible until chosen
+          ("selected", box(BUTTON, BLUE)), ("active", box(BUTTON_HOVER, BORDER)),
+          ("focus", box(CARD, BLUE)))
     arrow("Round.downarrow", [(3, 5), (7, 9), (11, 5)])
     arrow("Round.uparrow", [(3, 9), (7, 5), (11, 9)])
 
@@ -127,6 +162,7 @@ def make_layouts(style):
             ("Round.uparrow", {"side": "top", "sticky": "e"}),
             ("Round.downarrow", {"side": "bottom", "sticky": "e"})]}), text("Spinbox")]})])
     style.layout("TButton", button("Round.button"))
+    style.layout("Footer.TButton", button("Footer.button"))
     style.layout("Start.TButton", button("Start.button"))
     style.layout("Choice.TRadiobutton", button("Choice.button"))
     style.layout("TCheckbutton", [("Round.indicator", {"side": "left", "sticky": ""})])
