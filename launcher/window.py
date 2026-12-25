@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from launcher.command import camera_commands, player_commands, start
+from launcher.local import LOCAL_FIELDS, load_local, save_local
 from launcher.style import apply_style
 from launcher.texts import LANGUAGES, t
 
@@ -33,6 +34,7 @@ class LauncherWindow(tk.Tk):
                 ),
             },
             "CAMERA": {
+                "camera": (0, ttk.Spinbox, {"from_": 0, "to": 9, "increment": 1}),
                 "model": (
                     "full",
                     ttk.Combobox,
@@ -42,6 +44,7 @@ class LauncherWindow(tk.Tk):
                 "mirror": (True, ttk.Checkbutton, {}),
             },
         }
+        local = load_local()  # what was used last on this computer
         apply_style(self)
         self.translated = []  # (widget, text key): what changes with the language
         title = ttk.Label(self, style="Title.TLabel")
@@ -49,11 +52,16 @@ class LauncherWindow(tk.Tk):
         self.translated.append((title, "title"))
 
         self.language = tk.StringVar(value="English")
+        if local.get("language") in LANGUAGES:
+            self.language.set(local["language"])
         language_box = ttk.Combobox(
             self, textvariable=self.language, values=list(LANGUAGES), state="readonly", width=9
         )
         language_box.grid(row=0, column=1, sticky="e", padx=10, pady=(15, 5))
         self.language.trace_add("write", self.language_changed)
+        self.language.trace_add(
+            "write", lambda *args: save_local({"language": self.language.get()})
+        )
         self.vars = {}
         self.fields = {}
 
@@ -69,6 +77,7 @@ class LauncherWindow(tk.Tk):
                 frame = ttk.LabelFrame(self, padding=10)
                 self.translated.append((frame, name))
                 frame.grid(row=row, column=column, sticky="ew", padx=10, pady=5)
+                default = local.get(name, default)
                 self.build_argument_widget(frame, name, default, widget, options)
             submit_btn = ttk.Button(
                 self,
@@ -101,12 +110,14 @@ class LauncherWindow(tk.Tk):
         if values["mode"] == "robot" and values["iface"].strip() == "":
             messagebox.showerror(self.text("title"), self.text("iface_missing"))
             return
-        self.run(player_commands(values))
+        self.run(player_commands(values), values)
 
     def start_camera(self):
-        self.run(camera_commands(self.return_values("CAMERA")))
+        values = self.return_values("CAMERA")
+        self.run(camera_commands(values), values)
 
-    def run(self, cmd):
+    def run(self, cmd, values):
+        save_local({name: values[name] for name in LOCAL_FIELDS if name in values})
         try:
             start(cmd)
         except OSError as error:

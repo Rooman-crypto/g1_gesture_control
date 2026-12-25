@@ -12,4 +12,8 @@ logs/
 # Calibration: one person, one camera position
 calibration.json
 teleop_calibration.json
+
+# Launcher: the settings of this computer
+launcher_local.json
+
 .vscode
