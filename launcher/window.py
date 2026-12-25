@@ -1,0 +1,109 @@
+import tkinter as tk
+from tkinter import filedialog, ttk
+
+
+class LauncherWindow(tk.Tk):
+    def __init__(self):
+        super().__init__()
+
+        # name: (default value, widget, the widget's own settings)
+        self.defaults = {
+            "ROBOT": {
+                "mode": (
+                    "robot",
+                    ttk.Combobox,
+                    {"values": ["robot", "sim"], "state": "readonly"},
+                ),
+                "hanging": (True, ttk.Checkbutton, {}),
+                "iface": ("enp4s0", ttk.Combobox, {"values": ["enp4s0"]}),
+                "policy": ("", "file", {}),
+                "imu-pitch": (
+                    3.0,
+                    ttk.Spinbox,
+                    {"from_": -15, "to": 15, "increment": 0.5},
+                ),
+                "speed": (
+                    1.5,
+                    ttk.Spinbox,
+                    {"from_": 0.5, "to": 3.0, "increment": 0.1},
+                ),
+            },
+            "CAMERA": {
+                "model": (
+                    "full",
+                    ttk.Combobox,
+                    {"values": ["lite", "full", "heavy"], "state": "readonly"},
+                ),
+                "host": ("", ttk.Entry, {}),
+                "mirror": (True, ttk.Checkbutton, {}),
+            },
+        }
+        self.title("G1 launcher")
+        self.vars = {}
+        self.fields = {}
+
+        for column, (section, arguments) in enumerate(self.defaults.items()):
+            self.columnconfigure(column, weight=1)  # the sections stretch with the window
+            for row, (name, (default, widget, options)) in enumerate(arguments.items()):
+                frame = ttk.LabelFrame(self, text=name, padding=10)
+                frame.grid(row=row, column=column, sticky="ew", padx=10, pady=5)
+                self.build_argument_widget(frame, name, default, widget, options)
+            submit_btn = ttk.Button(
+                self,
+                text=f"Start {section.lower()}",
+                command=lambda s=section: self.return_values(s),
+            )
+            submit_btn.grid(row=len(arguments), column=column, padx=10, pady=5)
+
+        self.vars["mode"].trace_add("write", self.mode_changed)
+        self.vars["hanging"].trace_add("write", self.mode_changed)
+        self.mode_changed()
+
+    def return_values(self, section):
+        values = {name: self.vars[name].get() for name in self.defaults[section]}
+        print(values)
+        return values
+
+    def build_argument_widget(self, frame, name, default, widget, options):
+        frame.columnconfigure(0, weight=1)
+
+        if widget == ttk.Checkbutton:
+            var = tk.BooleanVar(value=default)
+            field = widget(frame, variable=var, **options)
+        elif widget == "file":
+            var = tk.StringVar(value=default)
+            field = ttk.Entry(frame, textvariable=var)
+            self.browse_btn = ttk.Button(
+                frame, text="Browse", command=lambda: self.browse(var)
+            )
+            self.browse_btn.grid(row=0, column=1, padx=5)
+        else:  # Combobox, Entry or Spinbox
+            var = tk.StringVar(value=default)
+            field = widget(frame, textvariable=var, **options)
+
+        field.grid(row=0, column=0, sticky="ew")
+        self.vars[name] = var
+        self.fields[name] = field
+
+    def browse(self, var):
+        path = filedialog.askopenfilename(filetypes=[("Policy", "*.onnx")])
+        if path:  # empty if the user pressed Cancel
+            var.set(path)
+
+    def mode_changed(self, *args):
+        """Grey out the arguments the player doesn't use in this mode."""
+        robot = self.vars["mode"].get() == "robot"
+        state = "normal" if robot else "disabled"
+        self.fields["iface"].config(state=state)
+        self.fields["hanging"].config(state=state)
+
+        # on the robot a policy only works in hanging mode
+        policy_ok = not robot or self.vars["hanging"].get()
+        state = "normal" if policy_ok else "disabled"
+        self.fields["policy"].config(state=state)
+        self.fields["imu-pitch"].config(state=state)
+        self.browse_btn.config(state=state)
+
+
+if __name__ == "__main__":
+    LauncherWindow().mainloop()
