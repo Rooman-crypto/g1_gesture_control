@@ -6,13 +6,6 @@ from launcher.command import PROJECT_DIR
 
 PRESETS_PATH = PROJECT_DIR / "presets.json"
 BUILT_IN = {  # used until the first preset is saved or deleted
-    "Presentation": {
-        "mode": "robot",
-        "hanging": True,
-        "policy": "policies/v4.onnx",
-        "imu-pitch": "3.0",
-        "speed": "1.0",
-    },
     "Simulation": {
         "mode": "sim",
         "policy": "policies/v4.onnx",
