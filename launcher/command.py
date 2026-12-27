@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from g1.thresholds import THRESHOLDS
+
 PROJECT_DIR = Path(__file__).resolve().parent.parent  # where player.py and camera.py are
 
 RESOLUTIONS = {  # the name in the window -> width, height, frames per second
@@ -46,6 +48,9 @@ def player_commands(values):
         elif key == "hanging":
             if robot and value:
                 cmd += ["--hanging"]
+        elif key.replace("-", "_") in THRESHOLDS:
+            if float(value) != THRESHOLDS[key.replace("-", "_")][0]:  # only the changed ones
+                cmd += [f"--{key}", value]
         elif key in ("policy", "imu-pitch"):
             if policy_used(values):
                 cmd += [f"--{key}", value]

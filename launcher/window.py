@@ -1,7 +1,10 @@
+import argparse
 import tkinter as tk
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+
+from g1.thresholds import THRESHOLDS, check
 
 from launcher.command import (
     MODELS,
@@ -20,6 +23,17 @@ from launcher.tooltip import HelpMark
 
 DASHBOARD_PORT = 8080  # the player's default --dashboard port
 POLICIES_DIR = PROJECT_DIR / "policies"
+LIMIT_GROUPS = {  # the limits card's two halves
+    "limits_arms": ("temp-warn", "temp-stop", "battery-low", "battery-empty"),
+    "limits_legs": ("tilt-stop", "joint-speed-stop", "turn-max"),
+}
+
+
+def limit_field(name):
+    """A threshold from g1/thresholds.py as a form field: a Spinbox within its range."""
+    default, low, high, _, _ = THRESHOLDS[name.replace("-", "_")]
+    step = 1 if isinstance(default, int) else 0.5 if high > 1 else 0.05
+    return (default, ttk.Spinbox, {"from_": low, "to": high, "increment": step})
 
 
 class LauncherWindow(tk.Tk):
@@ -64,8 +78,9 @@ class LauncherWindow(tk.Tk):
                 "host": ("", ttk.Entry, {}),
                 "mirror": (True, ttk.Checkbutton, {}),
             },
+            "LIMITS": {name: limit_field(name) for group in LIMIT_GROUPS.values() for name in group},
         }
-        self.arguments = {**self.defaults["ROBOT"], **self.defaults["CAMERA"]}
+        self.arguments = {name: field for part in self.defaults.values() for name, field in part.items()}
         self.vars = {}
         self.fields = {}
         self.translated = []  # (widget, text key): what changes with the language
@@ -77,8 +92,9 @@ class LauncherWindow(tk.Tk):
         self.build_header()
         self.build_card("ROBOT", 0, self.start_robot)
         self.build_card("CAMERA", 1, self.start_camera)
+        self.build_limits()
         dashboard_btn = ttk.Button(self, style="Footer.TButton", command=self.open_dashboard)
-        dashboard_btn.grid(row=3, column=0, columnspan=2, sticky="ew", padx=px(14), pady=px((0, 14)))
+        dashboard_btn.grid(row=4, column=0, columnspan=2, sticky="ew", padx=px(14), pady=px((0, 14)))
         self.translated.append((dashboard_btn, "open_dashboard"))
 
         self.vars["mode"].trace_add("write", self.mode_changed)
@@ -136,16 +152,8 @@ class LauncherWindow(tk.Tk):
         self.translated.append((section_label, section))
 
         arguments = self.defaults[section]
-        for row, (name, (default, widget, options)) in enumerate(arguments.items(), start=1):
-            name_box = ttk.Frame(card, style="Inner.TFrame")
-            name_box.grid(row=row, column=0, sticky="w", padx=px((0, 14)), pady=px(5))
-            label = ttk.Label(name_box)
-            label.grid(row=0, column=0)
-            HelpMark(name_box, lambda n=name: self.text(f"help_{n}")).grid(
-                row=0, column=1, padx=px((5, 0))
-            )
-            self.translated.append((label, name))
-            self.build_argument_widget(card, row, name, default, widget, options)
+        for row, name in enumerate(arguments, start=1):
+            self.add_field(card, row, name)
 
         last = len(arguments) + 1
         card.rowconfigure(last, weight=1)  # both Start buttons at the bottom of their cards
@@ -153,7 +161,69 @@ class LauncherWindow(tk.Tk):
         submit_btn.grid(row=last, column=0, columnspan=3, sticky="sew", pady=px((14, 0)))
         self.translated.append((submit_btn, f"start_{section}"))
 
-    def build_argument_widget(self, card, row, name, default, widget, options):
+    def build_limits(self):
+        """The safety thresholds, folded away until "Show" is pressed."""
+        card = ttk.Frame(self, style="Card.TFrame", padding=px(16))
+        card.grid(row=3, column=0, columnspan=2, sticky="ew", padx=px(14), pady=px((0, 14)))
+        card.columnconfigure(1, weight=1)
+        section_label = ttk.Label(card, style="Section.TLabel")
+        section_label.grid(row=0, column=0, sticky="w")
+        self.limits_summary = ttk.Label(card, style="Dim.TLabel")
+        self.limits_summary.grid(row=0, column=1, sticky="w", padx=px(14))
+        self.limits_btn = ttk.Button(card, command=self.toggle_limits)
+        self.limits_btn.grid(row=0, column=2)
+        self.translated.append((section_label, "LIMITS"))
+
+        self.limits_body = ttk.Frame(card, style="Inner.TFrame")
+        self.limits_body.grid(row=1, column=0, columnspan=3, sticky="ew", pady=px((12, 0)))
+        self.limits_body.columnconfigure((0, 1), weight=1, uniform="halves")
+        for column, (title, names) in enumerate(LIMIT_GROUPS.items()):
+            half = ttk.Frame(self.limits_body, style="Inner.TFrame")
+            half.grid(row=0, column=column, sticky="new", padx=px((0, 20) if column == 0 else (20, 0)))
+            half.columnconfigure(1, weight=1)
+            heading = ttk.Label(half, style="Dim.TLabel")
+            heading.grid(row=0, column=0, columnspan=3, sticky="w", pady=px((0, 4)))
+            self.translated.append((heading, title))
+            for row, name in enumerate(names, start=1):
+                self.add_field(half, row, name, width=8)
+                self.vars[name].trace_add("write", self.show_limits_summary)
+        self.limits_body.grid_remove()  # folded at the start
+
+    def toggle_limits(self):
+        if self.limits_body.winfo_ismapped():
+            self.limits_body.grid_remove()
+        else:
+            self.limits_body.grid()
+        self.show_limits_summary()
+
+    def show_limits_summary(self, *args):
+        shown = self.limits_body.winfo_manager() != ""
+        self.limits_btn.config(text=self.text("hide" if shown else "show"))
+        changed = [f"{name} {var.get()}" for name, var in self.vars.items()
+                   if name in self.defaults["LIMITS"] and not self.is_default(name)]
+        self.limits_summary.config(
+            text=self.text("limits_changed").format(", ".join(changed)) if changed
+            else self.text("limits_default")
+        )
+
+    def is_default(self, name):
+        try:
+            return float(self.vars[name].get()) == float(self.arguments[name][0])
+        except ValueError:
+            return False
+
+    def add_field(self, parent, row, name, width=17):
+        """One setting: its name, a "?" that explains it, and the field."""
+        default, widget, options = self.arguments[name]
+        name_box = ttk.Frame(parent, style="Inner.TFrame")
+        name_box.grid(row=row, column=0, sticky="w", padx=px((0, 14)), pady=px(5))
+        label = ttk.Label(name_box)
+        label.grid(row=0, column=0)
+        HelpMark(name_box, lambda: self.text(f"help_{name}")).grid(row=0, column=1, padx=px((5, 0)))
+        self.translated.append((label, name))
+        self.build_argument_widget(parent, row, name, default, widget, options, width)
+
+    def build_argument_widget(self, card, row, name, default, widget, options, width=17):
         if widget == ttk.Checkbutton:
             var = tk.BooleanVar(value=default)
             field = widget(card, variable=var, **options)
@@ -165,7 +235,7 @@ class LauncherWindow(tk.Tk):
             self.translated.append((self.browse_btn, "browse"))
         else:  # Combobox, Entry or Spinbox
             var = tk.StringVar(value=default)
-            field = widget(card, textvariable=var, width=17, **options)
+            field = widget(card, textvariable=var, width=width, **options)
 
         field.grid(row=row, column=1, columnspan=1 if widget == "file" else 2, sticky="ew", pady=px(5))
         self.vars[name] = var
@@ -180,6 +250,7 @@ class LauncherWindow(tk.Tk):
         self.title(self.text("title"))
         for widget, key in self.translated:
             widget.config(text=self.text(key))
+        self.show_limits_summary()
         save_local({"language": self.language.get()})
 
     # --- values and presets ---
@@ -259,7 +330,11 @@ class LauncherWindow(tk.Tk):
     # --- buttons ---
 
     def start_robot(self):
-        values = self.return_values("ROBOT")
+        values = {**self.return_values("ROBOT"), **self.return_values("LIMITS")}
+        problem = self.check_limits(values)
+        if problem:
+            messagebox.showerror(self.text("title"), problem)
+            return
         if values["mode"] == "robot" and values["iface"].strip() == "":
             messagebox.showerror(self.text("title"), self.text("iface_missing"))
             return
@@ -269,6 +344,17 @@ class LauncherWindow(tk.Tk):
             )
             return
         self.run(player_commands(values), values)
+
+    def check_limits(self, values):
+        """The same check the player makes, so a mistake shows here, not in its terminal."""
+        numbers = {}
+        for name in self.defaults["LIMITS"]:
+            kind = type(self.arguments[name][0])
+            try:
+                numbers[name.replace("-", "_")] = kind(values[name])
+            except ValueError:
+                return self.text("limit_not_number").format(self.text(name), values[name])
+        return check(argparse.Namespace(**numbers))
 
     def start_camera(self):
         values = self.return_values("CAMERA")
