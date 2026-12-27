@@ -19,6 +19,5 @@ launcher_local.json
 # Trained policies: copied from the training PC, not shared here
 policies/
 
-# Editor settings and scratch notes
+# Editor settings
 .vscode
-afa.txt
