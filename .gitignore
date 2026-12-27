@@ -16,4 +16,9 @@ teleop_calibration.json
 # Launcher: the settings of this computer
 launcher_local.json
 
+# Trained policies: copied from the training PC, not shared here
+policies/
+
+# Editor settings and scratch notes
 .vscode
+afa.txt
