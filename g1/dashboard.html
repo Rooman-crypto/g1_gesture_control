@@ -104,6 +104,11 @@
   .btn.danger:hover { background: #5c2229; }
   .ctlrow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
   .ctlrow input[type=range] { width: 130px; }
+  .ko-switches { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 10px; font-size: 13px; }
+  .ko-switches label.locked { color: var(--dim); }
+  .ko-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; }
+  #ko-status { margin: 2px 0 4px; font-size: 13px; }
+  #ko-status b.hit { color: var(--bad); }
   #gestures { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
   #ctlmsg { min-height: 1.2em; }
   .stuck { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #3a3119; color: #f3d27c;
@@ -190,6 +195,15 @@
     <h2>Robot</h2>
     <canvas id="fig-live" class="figure"></canvas>
     <div class="note">Joint colour = temperature; dashed arms = commanded. Hover a graph to see that moment.</div>
+  </section>
+  <section class="pane" data-id="keepout" data-title="Keep-out zone" data-w="4" data-h="12">
+    <h2>Keep-out zone</h2>
+    <div id="ko-status" class="note"></div>
+    <div id="ko-switches" class="ko-switches"></div>
+    <div id="ko-sliders" class="ko-grid"></div>
+    <div class="ctlrow" style="margin-top: 8px"><button id="ko-reset" class="btn">Back to the defaults</button></div>
+    <div id="ko-msg" class="note">The arms stop at these shapes, drawn on the robot figure. A size can't go
+      below the body's own size. Saved on the player's computer (keepout.json).</div>
   </section>
   <section class="pane" data-id="controls" data-title="Controls and remote teleop" data-w="4" data-h="12">
     <h2>Controls</h2>
@@ -662,6 +676,7 @@ function drawFigure(canvas, row) {
     const line = (a, b) => { c.beginPath(); c.moveTo(X(a), Y(a)); c.lineTo(X(b), Y(b)); c.stroke(); };
     const path = pts => { c.beginPath(); pts.forEach((v, j) => j ? c.lineTo(X(v), Y(v)) : c.moveTo(X(v), Y(v))); c.stroke(); };
     c.lineCap = "round"; c.lineJoin = "round";
+    if (canvas.id === "fig-live") drawKeepout(c, k, view, X, Y, scale);
     if (cmdArms) {
       c.strokeStyle = "rgba(91,156,245,0.8)"; c.lineWidth = 1.5; c.setLineDash([4, 3]);
       cmdArms.forEach(path);
@@ -678,6 +693,62 @@ function drawFigure(canvas, row) {
       c.beginPath(); c.arc(X(v), Y(v), 3.2, 0, 2 * Math.PI); c.fill();
     }
   }
+}
+
+// ---------- the keep-out zone on the figure: the shapes the arms stop at ----------
+function hull(pts) {  // convex hull (monotone chain) of [x, y] points
+  pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = list => {
+    const h = [];
+    for (const p of list) {
+      while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop();
+      h.push(p);
+    }
+    h.pop();
+    return h;
+  };
+  return half(pts).concat(half(pts.slice().reverse()));
+}
+function drawKeepout(c, k, view, X, Y, scale) {
+  const ko = info && info.keepout, now = lastState && lastState.keepout;
+  if (!ko || !now) return;
+  const cfg = now.config, hit = new Set(Object.values(now.touching || {}).filter(Boolean));
+  const rgb = (name, normal) => hit.has(name) ? "236,95,103" : normal;
+  const style = (name, normal, fill) => {
+    c.fillStyle = `rgba(${rgb(name, normal)},${hit.has(name) ? 0.3 : fill})`;
+    c.strokeStyle = `rgba(${rgb(name, normal)},0.75)`; c.lineWidth = 1.5;
+  };
+  const box = (body, center, size, name, color) => {  // a box in a body's frame: its outline
+    const corners = [];
+    for (const dx of [-1, 1]) for (const dy of [-1, 1]) for (const dz of [-1, 1]) {
+      corners.push(point(k, body, [center[0] + dx * size[0] / 2, center[1] + dy * size[1] / 2, center[2] + dz * size[2] / 2]));
+    }
+    const h = hull(corners.map(v => [X(v), Y(v)]));
+    style(name, color, 0.13);
+    c.beginPath(); h.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.fill(); c.stroke();
+  };
+  if (cfg.pelvis) box(1, ko.pelvis_center, [cfg.pelvis_depth, cfg.pelvis_width, cfg.pelvis_height], "pelvis", "229,184,67");
+  if (cfg.torso) box(16, ko.torso_center, [cfg.torso_depth, cfg.torso_width, cfg.torso_height], "torso", "91,156,245");
+  if (cfg.head) {
+    const v = point(k, 16, ko.head_center);
+    style("head", "76,195,138", 0.13);
+    c.beginPath(); c.arc(X(v), Y(v), cfg.head_radius * scale, 0, 2 * Math.PI); c.fill(); c.stroke();
+  }
+  if (cfg.thighs) {
+    for (const [hip, knee, name] of [[3, 5, "left thigh"], [9, 11, "right thigh"]]) {
+      const a = k.p[hip], b = k.p[knee];
+      c.strokeStyle = `rgba(${rgb(name, "240,150,90")},${hit.has(name) ? 0.35 : 0.18})`;
+      c.lineWidth = 2 * cfg.thigh_radius * scale;
+      c.beginPath(); c.moveTo(X(a), Y(a)); c.lineTo(X(b), Y(b)); c.stroke();
+    }
+  }
+  if (cfg.back_wall && view.name.startsWith("side")) {  // edge-on in the side view only
+    const x = ko.torso_back - cfg.back_wall_gap, a = point(k, 16, [x, 0, -0.3]), b = point(k, 16, [x, 0, 0.62]);
+    c.strokeStyle = `rgba(${rgb("back wall", "211,168,255")},0.85)`; c.lineWidth = 2.5;
+    c.beginPath(); c.moveTo(X(a), Y(a)); c.lineTo(X(b), Y(b)); c.stroke();
+  }
+  c.lineWidth = 1;
 }
 
 function showTip(t) {
@@ -739,6 +810,7 @@ const LAYOUTS = {
     "Joints": [["joints", 4, 16], ["sel", 8, 8], ["torque", 4, 8], ["temp", 4, 8]],
     "Heat and health": [["temp", 6, 8], ["robot", 3, 8], ["health", 3, 8], ["torque", 6, 8], ["events", 6, 8]],
     "Balance and legs": [["legs", 6, 8], ["tilt", 6, 8], ["robot", 4, 8], ["controls", 4, 8], ["temp", 4, 8]],
+    "Keep-out zone": [["robot", 5, 16], ["keepout", 4, 16], ["controls", 3, 16]],
     "Everything (scrolls)": null,  // every pane, at the sizes written in the page
   },
   logs: {
@@ -1071,6 +1143,7 @@ function show(st) {
   showVideo(st);
   if (st.health) fillHealth(st.health);
   showControls(st);
+  showKeepout(st);
   pill("activity", (st.paused ? "teleop paused · " : "") + activityText(st.activity) +
        (st.remote && st.activity.startsWith("teleop") ? " (dashboard)" : ""),
        st.paused ? "warn" : st.activity.startsWith("teleop") ? "ok" : "");
@@ -1131,6 +1204,80 @@ async function control(c) {
     $("ctlmsg").textContent = "player not reachable";
   }
 }
+// ---------- the keep-out zone's pane: switches and sizes, sent to the player ----------
+const KO_NAMES = {
+  head: "head", torso: "torso", back_wall: "back wall", pelvis: "pelvis", thighs: "thighs",
+  margin: "margin around the arm", head_radius: "head radius", torso_width: "torso width",
+  torso_depth: "torso depth", torso_height: "torso height", pelvis_width: "pelvis width",
+  pelvis_depth: "pelvis depth", pelvis_height: "pelvis height", back_wall_gap: "back wall: behind the back",
+  thigh_radius: "thigh radius",
+};
+let koEdited = 0, koTimer = null;
+function buildKeepout() {
+  const ko = info.keepout;
+  $("ko-reset").hidden = !ko;
+  if (!ko) {
+    $("ko-status").textContent = "Not in this run.";
+    $("ko-switches").innerHTML = $("ko-sliders").innerHTML = "";
+    return;
+  }
+  $("ko-switches").innerHTML = "";
+  for (const name of ["head", "torso", "back_wall", "pelvis", "thighs"]) {
+    const locked = ko.always_on.includes(name);
+    const label = document.createElement("label");
+    label.className = locked ? "locked" : "";
+    label.title = locked ? "always on with the real robot" : "";
+    label.innerHTML = `<input type="checkbox" data-ko="${name}"${locked ? " disabled" : ""}> ${KO_NAMES[name]}`;
+    label.firstChild.onchange = () => sendKeepout();
+    $("ko-switches").append(label);
+  }
+  $("ko-sliders").innerHTML = "";
+  for (const [name, [, lo, hi]] of Object.entries(ko.sizes)) {
+    const box = document.createElement("label");
+    box.className = "slider";
+    box.innerHTML = `<span>${KO_NAMES[name]}</span><span></span>` +
+      `<input type="range" data-ko="${name}" min="${(lo * 100).toFixed(1)}" max="${(hi * 100).toFixed(1)}" step="0.5">`;
+    const input = box.querySelector("input"), value = box.children[1];
+    input.oninput = () => { value.textContent = (+input.value).toFixed(1) + " cm"; koEdited = Date.now(); sendKeepoutSoon(); };
+    $("ko-sliders").append(box);
+  }
+  fillKeepout(ko.config);
+  $("ko-reset").onclick = async () => {
+    try { fillKeepout((await post({ do: "keepout", reset: true })).config); $("ko-msg").textContent = "Back to the defaults."; }
+    catch (e) { $("ko-msg").textContent = "player not reachable"; }
+  };
+}
+function fillKeepout(cfg) {
+  if (!cfg) return;
+  for (const el of document.querySelectorAll("[data-ko]")) {
+    const v = cfg[el.dataset.ko];
+    if (el.type === "checkbox") el.checked = !!v;
+    else { el.value = (v * 100).toFixed(1); el.parentNode.children[1].textContent = (v * 100).toFixed(1) + " cm"; }
+  }
+}
+function sendKeepoutSoon() {  // while a slider is dragged: at most 4 times a second
+  clearTimeout(koTimer);
+  koTimer = setTimeout(sendKeepout, 250);
+}
+async function sendKeepout() {
+  const set = {};
+  for (const el of document.querySelectorAll("[data-ko]")) {
+    set[el.dataset.ko] = el.type === "checkbox" ? el.checked : +el.value / 100;
+  }
+  try {
+    const res = await post({ do: "keepout", set });
+    $("ko-msg").textContent = res.message;
+    if (Date.now() - koEdited > 300) fillKeepout(res.config);  // the player's values (kept in range)
+  } catch (e) { $("ko-msg").textContent = "player not reachable"; }
+}
+function showKeepout(st) {
+  const ko = st.keepout;
+  if (!ko) return;
+  const arm = s => ko.touching[s] ? `<b class="hit">stopped at the ${esc(ko.touching[s])}</b>` : "free";
+  $("ko-status").innerHTML = `left arm: ${arm("L")} · right arm: ${arm("R")}`;
+  if (Date.now() - koEdited > 2000) fillKeepout(ko.config);  // changed elsewhere (another page)
+}
+
 function buildControls() {
   const box = $("gestures");
   box.innerHTML = info.gestures.length ? "" :
@@ -1451,6 +1598,7 @@ async function poll() {
       showSelected();
       buildControls();
       buildRemote();
+      buildKeepout();
       hist = await (await fetch("api/history")).json();  // the graphs start full
       dirty = true;
     }

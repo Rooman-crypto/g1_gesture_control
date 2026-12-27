@@ -1,7 +1,10 @@
+import os
+import tempfile
 import unittest
 from types import SimpleNamespace
 
 from g1.dashboard import Dashboard
+from g1.keepout import KeepOut
 from g1.monitor import Monitor
 
 
@@ -41,6 +44,25 @@ class DashboardTest(unittest.TestCase):
         self.assertNotEqual(info2["run"], info["run"])  # an open page loads itself again
         self.assertTrue(dash.control({"do": "damp"})["ok"])
         self.assertEqual(damped, [1])
+
+
+    def test_keepout_settings_from_the_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            keepout = KeepOut(robot=True, path=os.path.join(folder, "keepout.json"))
+            dash = Dashboard(port=0)
+            page = Page(dash)
+            arms = SimpleNamespace(available=[], paused=False, mode_text=lambda: "idle",
+                                   follower=SimpleNamespace(speed=1.0))
+            dash.attach("hanging", Monitor("hanging", log=False), arms, keepout=keepout)
+            info = page.get("/api/info")["keepout"]
+            self.assertEqual(info["always_on"], ["head", "torso", "pelvis"])
+            self.assertEqual(page.get("/api/state")["keepout"]["touching"], {"L": None, "R": None})
+            answer = dash.control({"do": "keepout", "set": {"torso_width": 0.30, "torso": False, "thighs": True}})
+            self.assertTrue(answer["ok"])
+            self.assertEqual(answer["config"]["torso_width"], 0.30)
+            self.assertTrue(answer["config"]["torso"])  # can't be switched off on the robot
+            self.assertTrue(keepout.config["thighs"])
+            self.assertEqual(dash.control({"do": "keepout", "reset": True})["config"]["torso_width"], 0.236)
 
 
 if __name__ == "__main__":
