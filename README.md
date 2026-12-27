@@ -20,8 +20,8 @@ python3 player.py --sim --policy policy.onnx
                                    #   with the dashboard's turn slider
                                    #   (needs: pip install onnxruntime numpy)
 python3 player.py --sim --no-keepout
-                                   # no keep-out zone: the arms may go through the body
-                                   #   (sim only, on the real robot it's always on)
+                                   # no keep-out zone: nothing stops the arms from hitting
+                                   #   the robot's own body (works in every mode)
 python3 player.py --robot eth0 --hanging --policy policy.onnx
                                    # the same on the real robot, ONLY on the gantry:
                                    #   START on the remote starts it, X stops it; a joint

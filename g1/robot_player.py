@@ -136,7 +136,7 @@ def run_robot(args, dashboard):
 
     pub = ChannelPublisher("rt/arm_sdk", LowCmd_)
     pub.Init()
-    keepout = KeepOut(robot=True)
+    keepout = None if args.no_keepout else KeepOut(robot=True)
     teleop = RobotTeleop(pub, args.speed, keepout)
     teleop.report = KeepOutReport()
     monitor = Monitor("robot", log=not args.no_log, loop_dt=ARM_SDK_DT)

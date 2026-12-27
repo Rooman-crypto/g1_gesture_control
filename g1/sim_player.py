@@ -199,9 +199,7 @@ def run_sim(args, dashboard):
         monitor.stall.set_arm_kp(policy.kp[ARM_START:])  # soft arms sag more: not "stuck"
 
     keepout = None
-    if args.no_keepout:
-        event("keep-out zone: off (--no-keepout)")
-    else:
+    if not args.no_keepout:
         keepout = KeepOut(robot=False)
         keepout.set_body(start_q[:ARM_START])
     player = SimArms(start_q[ARM_START:], args.speed, rest, keepout)

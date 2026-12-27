@@ -84,8 +84,8 @@ def main():
                              "when the robot is really upright; taken out of what the "
                              "policy sees (default 0)")
     parser.add_argument("--no-keepout", action="store_true",
-                        help="sim only: no keep-out zone, the arms may go through the body "
-                             "(on the real robot the zone is always on)")
+                        help="no keep-out zone: nothing stops the arms from hitting the "
+                             "robot's own body")
     parser.add_argument("--iface", default="lo", help="sim mode: network interface (default lo)")
     parser.add_argument("--domain", type=int, default=1, help="sim mode: DDS domain id (default 1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="UDP port to listen on")
@@ -100,8 +100,6 @@ def main():
         parser.error("--sim or --robot, not both")
     if args.sim and args.hanging:
         parser.error("--hanging is for the real robot")
-    if args.no_keepout and args.robot:
-        parser.error("--no-keepout is only for the sim: the real robot keeps its keep-out zone")
     if args.imu_pitch and not args.policy:
         parser.error("--imu-pitch only matters with --policy")
     if abs(args.imu_pitch) > 15:
@@ -125,10 +123,6 @@ def main():
                 print(found)
                 return
             if kind == "robot":
-                if args.no_keepout:
-                    print(f"Found the REAL ROBOT's network on {found}: --no-keepout is "
-                          "only for the sim.")
-                    return
                 if args.policy and not args.hanging:
                     print(f"Found the REAL ROBOT's network on {found}: --policy there "
                           "only with --hanging (on the gantry).")
@@ -142,6 +136,8 @@ def main():
                 print("Found the sim.")
         from g1.events import event
         event(settings_text(args))  # the log's first row
+        if args.no_keepout:  # before the robot players ask to go on
+            event("keep-out zone: OFF (--no-keepout) - the arms can hit the robot's body")
         if args.hanging:
             from g1.hanging_player import run_hanging
             run_hanging(args, dashboard)

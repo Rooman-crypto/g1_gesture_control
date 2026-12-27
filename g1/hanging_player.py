@@ -143,8 +143,10 @@ def run_hanging(args, dashboard):
         monitor.stall.set_arm_kp(policy.kp[ARM_START:])  # soft arms sag more: not "stuck"
     legs_kp, legs_kd = list(kp_all[:ARM_START]), list(kd_all[:ARM_START])
 
-    keepout = KeepOut(robot=True)  # head, torso and pelvis can't be switched off here
-    keepout.set_body(start_q[:ARM_START])
+    keepout = None
+    if not args.no_keepout:
+        keepout = KeepOut(robot=True)  # head, torso and pelvis can't be switched off on the page
+        keepout.set_body(start_q[:ARM_START])
     player = SimArms(start_q[ARM_START:], args.speed, rest, keepout)
     player.paused = policy is not None  # with a policy, teleop waits for A on the remote
     start_inputs(player, args.port, hand=args.hand)
@@ -204,7 +206,8 @@ def run_hanging(args, dashboard):
             if ticks % MONITOR_EVERY == 0:
                 monitor.tick(player.mode_text(), player.teleop.current_targets(), arms)
                 msg = state["msg"]  # the legs and the waist move the pelvis and thighs
-                keepout.set_body([msg.motor_state[i].q for i in range(ARM_START)])
+                if keepout is not None:
+                    keepout.set_body([msg.motor_state[i].q for i in range(ARM_START)])
             next_tick += CONTROL_DT
             time.sleep(max(0.0, next_tick - time.perf_counter()))
     finally:
