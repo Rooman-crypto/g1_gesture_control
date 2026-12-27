@@ -19,6 +19,9 @@ python3 player.py --sim --policy policy.onnx
                                    #   while teleop moves the arms; turn on the spot
                                    #   with the dashboard's turn slider
                                    #   (needs: pip install onnxruntime numpy)
+python3 player.py --sim --no-keepout
+                                   # no keep-out zone: the arms may go through the body
+                                   #   (sim only, on the real robot it's always on)
 python3 player.py --robot eth0 --hanging --policy policy.onnx
                                    # the same on the real robot, ONLY on the gantry:
                                    #   START on the remote starts it, X stops it; a joint

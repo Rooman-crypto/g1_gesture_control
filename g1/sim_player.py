@@ -198,8 +198,12 @@ def run_sim(args, dashboard):
         rest = policy.default[ARM_START:]  # the arms rest where they did in training
         monitor.stall.set_arm_kp(policy.kp[ARM_START:])  # soft arms sag more: not "stuck"
 
-    keepout = KeepOut(robot=False)
-    keepout.set_body(start_q[:ARM_START])
+    keepout = None
+    if args.no_keepout:
+        event("keep-out zone: off (--no-keepout)")
+    else:
+        keepout = KeepOut(robot=False)
+        keepout.set_body(start_q[:ARM_START])
     player = SimArms(start_q[ARM_START:], args.speed, rest, keepout)
     start_inputs(player, args.port, hand=args.hand)
     stop = threading.Event()  # set by the dashboard's (or the launcher's) Stop button
@@ -233,7 +237,7 @@ def run_sim(args, dashboard):
             ticks += 1
             if ticks % MONITOR_EVERY == 0:
                 monitor.tick(player.mode_text(), player.teleop.current_targets(), arms)
-                if "msg" in state:  # the legs and the waist move the pelvis and thighs
+                if keepout is not None and "msg" in state:  # the legs and the waist move the pelvis and thighs
                     keepout.set_body([state["msg"].motor_state[i].q for i in range(ARM_START)])
             next_tick += CONTROL_DT
             time.sleep(max(0.0, next_tick - time.perf_counter()))
