@@ -18,7 +18,7 @@ FORGET_SEC = 3.0  # a player not heard from for this long is gone
 
 def broadcast_addresses():
     """The broadcast address of every network this computer is on, so a computer
-    with several networks (VM, Wi-Fi + cable) announces on all of them."""
+    with several networks (Wi-Fi + cable) announces on all of them."""
     found = {"<broadcast>"}
     for _, _, brd in interfaces():
         if brd and brd not in ("0.0.0.0", "127.255.255.255"):
