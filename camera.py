@@ -13,6 +13,9 @@ The camera finds player.py on the local network by itself. If it doesn't
 
 In the window: c = calibrate, f = fullscreen, q = quit
                (teleop: c again = cancel calibration, x = delete calibration)
+
+Without a screen (e.g. over ssh): --no-window. Type the same keys in the
+terminal (Linux: and press Enter); the dashboard still shows the picture.
 """
 
 import argparse
@@ -20,6 +23,7 @@ import json
 import math
 import os
 import socket
+import sys
 import time
 
 import cv2
@@ -32,10 +36,12 @@ from g1.landmarks import VIS_MIN, R_WRIST, L_WRIST
 from g1.teleop import Teleop as HandTeleop
 from g1.teleop_classic import Teleop, CALIB_PATH as TELEOP_CALIB_PATH
 from g1.teleop_calibration import TeleopCalibrator, describe
+from g1.terminal_keys import read_key
 from g1.video import VideoSender
 from g1.vision import open_camera, PoseFinder, draw_body, LatestFrame, put
 
 WINDOW = "g1_gesture_control"
+STATUS_SEC = 5.0  # --no-window: a status line in the terminal this often
 
 
 def parse_args():
@@ -57,7 +63,16 @@ def parse_args():
     parser.add_argument("--fps", type=int, default=60, help="camera frames per second")
     parser.add_argument("--no-video", action="store_true",
                         help="don't send the window's picture to the player (for its dashboard)")
+    parser.add_argument("--no-window", action="store_true",
+                        help="no window, for a computer without a screen or over ssh "
+                             "(the keys work in the terminal)")
     return parser.parse_args()
+
+
+def has_screen():
+    """Can a window open here? On Linux over ssh usually not."""
+    return not sys.platform.startswith("linux") or bool(
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
 def fmt_angles(a):
@@ -86,6 +101,11 @@ def draw_screen(frame, lm, f, raw, top_text, top_color, lines):
 
 def main():
     args = parse_args()
+    window = not args.no_window
+    if window and not has_screen():
+        print("No screen here: running without a window (--no-window).")
+        window = False
+    where = "window" if window else "terminal"
     teleop_mode = args.mode == "teleop"
     player = PlayerAddress(args.host, args.port)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -99,20 +119,23 @@ def main():
         for line in describe(tele.calib):
             print(line)
     elif tele is not None:
-        print("Teleop not calibrated - press c in the window (3 poses).")
+        print(f"Teleop not calibrated - press c in the {where} (3 poses).")
     if not teleop_mode and calib.load():
         print(f"Loaded calibration from {CALIB_PATH}")
     elif not teleop_mode:
-        print("No calibration yet - using defaults. Press c in the window to calibrate.")
+        print(f"No calibration yet - using defaults. Press c in the {where} to calibrate.")
 
     cap = open_camera(args.camera, args.width, args.height, args.fps)
     if cap is None:
         print(f"Could not open camera {args.camera}")
         return
-    # A window you can resize by dragging its edge; f toggles fullscreen.
-    cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
-    cv2.resizeWindow(WINDOW, int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
-                     int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    if window:  # one you can resize by dragging its edge; f toggles fullscreen
+        cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+        cv2.resizeWindow(WINDOW, int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
+                         int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    else:
+        print("Keys: c = calibrate, q = quit" + (", x = delete calibration" if teleop_mode else "")
+              + ("" if sys.platform == "win32" else " (then Enter)"))
     fullscreen = False
 
     finder = PoseFinder(args.model)
@@ -121,6 +144,7 @@ def main():
     calibrator = None
     last_printed = None
     last_sent, last_sent_label = 0.0, None
+    last_status, last_calib_text = 0.0, None
     seen = 0
     while True:
         seen, frame = camera.read(seen)  # always the newest frame
@@ -193,12 +217,24 @@ def main():
                 f"{args.model} model {finder.detect_ms:.0f} ms{hint}")
         color = (0, 165, 255) if calib_text else (0, 255, 0) if teleop_mode else (0, 255, 255)
         lines = [f"{player_text} | {info}", f"{status} | c = calibrate, f = fullscreen, q = quit"] + extra
-        shown = draw_screen(frame, lm, f, raw, top_text, color, lines)
-        cv2.imshow(WINDOW, shown)
+        if window or video is not None:
+            shown = draw_screen(frame, lm, f, raw, top_text, color, lines)
+        if window:
+            cv2.imshow(WINDOW, shown)
         if video is not None:
             video.send(shown, address, now)
 
-        key = cv2.waitKey(1) & 0xFF
+        if window:
+            key = cv2.waitKey(1) & 0xFF
+        else:
+            if calib_text != last_calib_text:  # what to do now, with the countdown
+                print(calib_text or "Calibration ended")
+                last_calib_text = calib_text
+            elif calib_text is None and now - last_status >= STATUS_SEC:
+                seen_text = "you are in the picture" if lm is not None else "nobody in the picture"
+                print(f"{player_text} | {seen_text} | {info}")
+                last_status = now
+            key = ord(read_key() or "\0")
         if key == ord("q"):
             break
         if key == ord("c") and teleop_mode and hand_mode:
@@ -213,7 +249,7 @@ def main():
             if os.path.exists(TELEOP_CALIB_PATH):
                 os.remove(TELEOP_CALIB_PATH)
             print("Teleop calibration deleted - using the raw camera angles")
-        if key == ord("f"):
+        if key == ord("f") and window:
             fullscreen = not fullscreen
             cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN,
                                   cv2.WINDOW_FULLSCREEN if fullscreen else cv2.WINDOW_NORMAL)
@@ -222,8 +258,12 @@ def main():
     time.sleep(0.1)  # let the reading thread finish before closing the camera
     finder.close()
     cap.release()
-    cv2.destroyAllWindows()
+    if window:
+        cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("Stopped.")

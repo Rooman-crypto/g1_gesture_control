@@ -59,6 +59,7 @@ python camera.py teleop            # the robot copies your arms
 python camera.py                   # show a gesture, the robot does it (standing robot)
 python hands.py                    # hand signs instead
 #   --mirror                       the robot is your mirror image
+#   --no-window                    without a screen, e.g. over ssh: keys in the terminal
 #   --host 10.0.0.5                only if the player isn't found by itself
 ```
 
