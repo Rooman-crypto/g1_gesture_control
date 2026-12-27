@@ -13,6 +13,7 @@ from unitree_sdk2py.utils.crc import CRC
 
 from .battery import Battery
 from .events import event
+from .keepout import KeepOut, KeepOutReport
 from .inputs import start_inputs
 from .monitor import Monitor
 from .sim_poses import REST_POSE
@@ -95,7 +96,11 @@ class SimArms:
     arrive (camera.py teleop, or the dashboard), otherwise at rest. Teleop
     only: Unitree's premade gestures play only on the standing robot."""
 
-    def __init__(self, start_pose, speed=TELEOP_SPEED, rest=REST_POSE):
+    def __init__(self, start_pose, speed=TELEOP_SPEED, rest=REST_POSE, keepout=None):
+        self.keepout = keepout  # KeepOut: stops the arms at the body's surface, or None
+        self.report = KeepOutReport()
+        if keepout is not None:
+            keepout.take_over(start_pose)
         self.rest = list(rest)  # where the arms go when nobody moves them (14 values)
         self.mover = ArmMover(start_pose, rest)
         self.teleop = TeleopFollower(start_pose, CONTROL_DT, speed, rest)
@@ -130,11 +135,17 @@ class SimArms:
             self.blocked = True
             if self.teleop.engaged:
                 self.mover.go_to(self.rest, 3.0, f"rest ({block})")
-        if self.teleop.engaged and not self.blocked and not self.mover.busy():
-            pose = self.teleop.step(now)
+        following = self.teleop.engaged and not self.blocked and not self.mover.busy()
+        pose = self.teleop.step(now) if following else self.mover.step(now)
+        if self.keepout is not None:
+            wanted = pose
+            pose, touching = self.keepout.limit(pose)
+            self.report.update(touching, now)
+            if following and pose != wanted:
+                self.teleop.hold(pose)
+        if following:
             self.mover.take_over(pose)
         else:
-            pose = self.mover.step(now)
             self.teleop.take_over(pose)
         self.speeds = self.meter.update(pose, now)
         return pose
@@ -187,10 +198,12 @@ def run_sim(args, dashboard):
         rest = policy.default[ARM_START:]  # the arms rest where they did in training
         monitor.stall.set_arm_kp(policy.kp[ARM_START:])  # soft arms sag more: not "stuck"
 
-    player = SimArms(start_q[ARM_START:], args.speed, rest)
+    keepout = KeepOut(robot=False)
+    keepout.set_body(start_q[:ARM_START])
+    player = SimArms(start_q[ARM_START:], args.speed, rest, keepout)
     start_inputs(player, args.port, hand=args.hand)
     stop = threading.Event()  # set by the dashboard's (or the launcher's) Stop button
-    dashboard.attach("sim", monitor, player, damp=stop.set, legs=legs)
+    dashboard.attach("sim", monitor, player, damp=stop.set, legs=legs, keepout=keepout)
 
     cmd = unitree_hg_msg_dds__LowCmd_()
     crc = CRC()
@@ -220,6 +233,8 @@ def run_sim(args, dashboard):
             ticks += 1
             if ticks % MONITOR_EVERY == 0:
                 monitor.tick(player.mode_text(), player.teleop.current_targets(), arms)
+                if "msg" in state:  # the legs and the waist move the pelvis and thighs
+                    keepout.set_body([state["msg"].motor_state[i].q for i in range(ARM_START)])
             next_tick += CONTROL_DT
             time.sleep(max(0.0, next_tick - time.perf_counter()))
     finally:

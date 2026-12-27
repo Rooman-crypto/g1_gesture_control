@@ -28,6 +28,13 @@ REMOTE_SEC = 1.0  # remote teleop counts as on while the page sent angles this r
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
 
 
+
+def keepout_text(config):
+    """The keep-out settings in one line, for the log."""
+    on = [k for k in ("head", "torso", "back_wall", "pelvis", "thighs") if config.get(k)]
+    sizes = [f"{k} {v * 100:.1f} cm" for k, v in config.items() if isinstance(v, float)]
+    return "on: " + ", ".join(on) + "; " + ", ".join(sizes)
+
 class Dashboard:
     def __init__(self, port=DEFAULT_PORT):
         self.port = port
@@ -41,14 +48,15 @@ class Dashboard:
         """What the player waits for before it runs, shown on the page."""
         self.wait_text = text
 
-    def attach(self, kind, monitor, arms, damp=None, legs=None):
+    def attach(self, kind, monitor, arms, damp=None, legs=None, keepout=None):
         """The player runs now: show it and take its controls.
         kind: 'sim', 'robot' or 'hanging'. arms: the player's arms object
         (mode_text(), available, play(), paused, follower). damp: call it to
         switch the robot to damping mode (hanging mode), or None. legs: the
-        policy's legs (set_turn(), status()) with --policy, or None."""
+        policy's legs (set_turn(), status()) with --policy, or None.
+        keepout: the KeepOut zone (sizes changed from the page), or None."""
         self.kind, self.monitor, self.arms = kind, monitor, arms
-        self.damp, self.legs = damp, legs
+        self.damp, self.legs, self.keepout = damp, legs, keepout
         self.ready = True  # last: the page's requests come from other threads
 
     def run_id(self):
@@ -109,6 +117,7 @@ class Dashboard:
                 "speed_range": SPEED_RANGE, "limits": LIMITS,
                 "policy": self.legs is not None,
                 "turn_max": self.legs.turn_max if self.legs is not None else 0,
+                "keepout": self.keepout.info() if ready and self.keepout is not None else None,
             })
         elif path == "/api/state":
             self.send_json(req, self.state())
@@ -147,6 +156,8 @@ class Dashboard:
                        "camera": CAMERA["rate"].status(), "video": CAMERA["video_rate"].status()},
             "video_ago": None if CAMERA["jpeg_time"] is None else round(now - CAMERA["jpeg_time"], 1),
             "legs": None if self.legs is None else self.legs.status(time.perf_counter()),
+            "keepout": None if self.keepout is None else {
+                "touching": dict(self.keepout.touching), "config": self.keepout.config},
         }
 
     def control(self, c):
@@ -187,6 +198,10 @@ class Dashboard:
                 return {"ok": False, "message": "empty note"}
             event(f"note: {text}", "note")
             return {"ok": True, "message": "note saved in the log"}
+        elif do == "keepout" and self.keepout is not None:
+            config = self.keepout.reset() if c.get("reset") else self.keepout.set(c.get("set"))
+            event(f"[dashboard] keep-out zone: {keepout_text(config)}")
+            return {"ok": True, "message": "keep-out zone saved", "config": config}
         elif do == "damp" and self.damp is not None:
             self.damp()
             message = "stopping the player" if self.kind == "sim" else "damping mode"

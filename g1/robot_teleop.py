@@ -33,8 +33,10 @@ FADE_OUT_SEC = 2.0
 
 
 class RobotTeleop:
-    def __init__(self, publisher, speed=TELEOP_SPEED):
+    def __init__(self, publisher, speed=TELEOP_SPEED, keepout=None):
         self.pub = publisher
+        self.keepout = keepout  # KeepOut: stops the arms at the body's surface, or None
+        self.report = None      # set by the player (keepout.KeepOutReport)
         self.cmd = unitree_hg_msg_dds__LowCmd_()
         self.crc = CRC()
         self.state = None  # latest rt/lowstate message
@@ -72,11 +74,23 @@ class RobotTeleop:
             q = [self.state.motor_state[i].q for i in range(ARM_START + 14)]
             arms_now = q[ARM_START:ARM_START + 14]
             self.follower.take_over(arms_now, rest=arms_now)  # end where we started
+            if self.keepout is not None:
+                self.keepout.take_over(arms_now)
+                self.keepout.set_body(q[:ARM_START])
             self.waist = [q[i] for i in WAIST]
             self.mode = "in"
             event("teleop: taking the arms (rt/arm_sdk)")
 
         arms = self.follower.step(now)
+        if self.keepout is not None:
+            if self.state is not None:  # the legs and the waist move the pelvis and thighs
+                self.keepout.set_body([self.state.motor_state[i].q for i in range(ARM_START)])
+            wanted = arms
+            arms, touching = self.keepout.limit(arms)
+            if self.report is not None:
+                self.report.update(touching, now)
+            if arms != wanted:
+                self.follower.hold(arms)
         if self.mode == "out" and self.follower.engaged and not block:
             self.mode = "in"  # you came back while we were letting go
         if self.mode == "in":

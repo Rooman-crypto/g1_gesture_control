@@ -153,6 +153,14 @@ class TeleopFollower:
                 self.rest = list(rest)
             self.last_step = None
 
+    def hold(self, pose):
+        """The keep-out zone cut the pose back: carry on from there, with no speed
+        into the body (the joints it changed start again from rest)."""
+        with self.lock:
+            for i, (a, b) in enumerate(zip(self.pose, pose)):
+                if a != b:
+                    self.pose[i], self.vel[i] = b, 0.0
+
     def step(self, now):
         with self.lock:
             # dt capped at 2 control ticks: even after a stall the arms can't jump

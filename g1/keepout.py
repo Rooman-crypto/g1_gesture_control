@@ -27,6 +27,8 @@ import math
 import os
 import threading
 
+from .events import event
+
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder
 CONFIG_PATH = os.path.join(HERE, "keepout.json")
 
@@ -302,7 +304,11 @@ class KeepOut:
                     continue
                 d_have, _ = self.depth(side, have, config)
                 if d_have > 0.0:  # already in (a shape got bigger, the legs moved): only outwards
-                    out += want if d_want <= d_have else have
+                    if d_want <= d_have:
+                        out += want
+                        self.touching[side] = None  # moving out: not held back
+                        continue
+                    out += have
                 else:  # free -> the furthest free point on the way
                     # one tick moves a joint a few mrad at most: 5 halvings are plenty
                     lo, hi = 0.0, 1.0
@@ -322,3 +328,22 @@ class KeepOut:
         """Someone else had the arms (start, the robot's own controller)."""
         with self.lock:
             self.last = list(pose14)
+
+
+class KeepOutReport:
+    """Events when an arm is stopped by the keep-out zone; not again for the same
+    arm within QUIET_SEC (sliding along the body touches and frees it constantly)."""
+    QUIET_SEC = 2.0
+
+    def __init__(self):
+        self.last = {"L": -1e9, "R": -1e9}
+        self.shapes = {"L": None, "R": None}
+
+    def update(self, touching, now):
+        for side, shape in touching.items():
+            if shape and now - self.last[side] > self.QUIET_SEC:
+                arm = "left" if side == "L" else "right"
+                event(f"keep-out: {arm} arm stopped at the {shape}")
+            if shape:
+                self.last[side] = now
+        self.shapes = dict(touching)

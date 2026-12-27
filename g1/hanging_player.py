@@ -34,6 +34,7 @@ from unitree_sdk2py.utils.crc import CRC
 from .events import event
 from .battery import Battery
 from .inputs import start_inputs
+from .keepout import KeepOut
 from .monitor import Monitor
 from .remote import Presses, held, remote_keys
 from .sim_poses import REST_POSE
@@ -142,11 +143,13 @@ def run_hanging(args, dashboard):
         monitor.stall.set_arm_kp(policy.kp[ARM_START:])  # soft arms sag more: not "stuck"
     legs_kp, legs_kd = list(kp_all[:ARM_START]), list(kd_all[:ARM_START])
 
-    player = SimArms(start_q[ARM_START:], args.speed, rest)
+    keepout = KeepOut(robot=True)  # head, torso and pelvis can't be switched off here
+    keepout.set_body(start_q[:ARM_START])
+    player = SimArms(start_q[ARM_START:], args.speed, rest, keepout)
     player.paused = policy is not None  # with a policy, teleop waits for A on the remote
     start_inputs(player, args.port, hand=args.hand)
     damp = threading.Event()  # set by the dashboard's "damping mode" button
-    dashboard.attach("hanging", monitor, player, damp=damp.set, legs=legs)
+    dashboard.attach("hanging", monitor, player, damp=damp.set, legs=legs, keepout=keepout)
     print("STOP: SELECT on the remote, Ctrl+C here or 'damping mode' on the dashboard "
           "- the robot switches to damping mode.")
     print("Remote: A = teleop on, B = teleop off" + (", START = start the policy, X = stop it"
@@ -200,6 +203,8 @@ def run_hanging(args, dashboard):
             ticks += 1
             if ticks % MONITOR_EVERY == 0:
                 monitor.tick(player.mode_text(), player.teleop.current_targets(), arms)
+                msg = state["msg"]  # the legs and the waist move the pelvis and thighs
+                keepout.set_body([msg.motor_state[i].q for i in range(ARM_START)])
             next_tick += CONTROL_DT
             time.sleep(max(0.0, next_tick - time.perf_counter()))
     finally:

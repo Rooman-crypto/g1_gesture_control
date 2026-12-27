@@ -14,8 +14,9 @@ from .gestures import NAME_BY_ID
 from .battery import Battery
 from .inputs import start_inputs
 from .monitor import Monitor
-from .sim_player import block_reason
+from .keepout import KeepOut, KeepOutReport
 from .robot_teleop import RobotTeleop, ARM_SDK_DT
+from .sim_player import block_reason
 
 # Actions that stay in their pose: the example holds them 2 s, then releases the arm.
 # The others (waves, clap, kisses) go back on their own.
@@ -135,7 +136,9 @@ def run_robot(args, dashboard):
 
     pub = ChannelPublisher("rt/arm_sdk", LowCmd_)
     pub.Init()
-    teleop = RobotTeleop(pub, args.speed)
+    keepout = KeepOut(robot=True)
+    teleop = RobotTeleop(pub, args.speed, keepout)
+    teleop.report = KeepOutReport()
     monitor = Monitor("robot", log=not args.no_log, loop_dt=ARM_SDK_DT)
     Battery(monitor).start()  # battery %, if the robot sends it
 
@@ -148,7 +151,7 @@ def run_robot(args, dashboard):
 
     arms = RobotArms(ActionPlayer(client, list(NAME_BY_ID.values())), teleop)
     start_inputs(arms, args.port, hand=args.hand)
-    dashboard.attach("robot", monitor, arms)
+    dashboard.attach("robot", monitor, arms, keepout=keepout)
     try:
         next_tick = time.perf_counter()
         while True:
