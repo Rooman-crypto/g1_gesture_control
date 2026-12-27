@@ -15,9 +15,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import events
 from .events import event
-from .battery import SOC_EMPTY, SOC_LOW
 from .inputs import CAMERA
-from .monitor import JOINT_NAMES, LOGS_DIR, TEMP_WARN, TEMP_STOP, VOLT_WARN
+from . import thresholds
+from .monitor import JOINT_NAMES, LOGS_DIR, VOLT_WARN
 from .netinfo import interfaces
 from .teleop import LIMITS
 
@@ -102,8 +102,9 @@ class Dashboard:
             self.send_json(req, {
                 "run": self.run_id(),
                 "kind": self.kind if ready else "waiting", "joints": JOINT_NAMES,
-                "temp_warn": TEMP_WARN, "temp_stop": TEMP_STOP, "volt_warn": VOLT_WARN,
-                "soc_low": SOC_LOW, "soc_empty": SOC_EMPTY,
+                "temp_warn": thresholds.get("temp_warn"), "temp_stop": thresholds.get("temp_stop"),
+                "volt_warn": VOLT_WARN, "soc_low": thresholds.get("battery_low"),
+                "soc_empty": thresholds.get("battery_empty"),
                 "gestures": self.arms.available if ready else [], "can_damp": self.damp is not None,
                 "speed_range": SPEED_RANGE, "limits": LIMITS,
                 "policy": self.legs is not None,

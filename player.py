@@ -44,6 +44,7 @@ import argparse
 import hashlib
 
 from g1.dashboard import DEFAULT_PORT as DASHBOARD_PORT, Dashboard
+from g1 import thresholds
 from g1.gestures import DEFAULT_PORT
 from g1.teleop_follower import TELEOP_SPEED
 
@@ -89,6 +90,7 @@ def main():
                         help=f"web dashboard port (default {DASHBOARD_PORT}, 0 = no dashboard)")
     parser.add_argument("--no-log", action="store_true",
                         help="don't write a log to logs/ (every run is logged by default)")
+    thresholds.add_options(parser)
     args = parser.parse_args()
 
     if args.sim and args.robot:
@@ -103,6 +105,10 @@ def main():
         parser.error("--policy on the real robot only with --hanging (on the gantry)")
     if args.domain == 0 and not args.robot:
         parser.error("domain 0 is the real robot - use --robot IFACE instead")
+    problem = thresholds.check(args)
+    if problem:
+        parser.error(problem)
+    thresholds.set_from_args(args)
     dashboard = Dashboard(args.dashboard)
     dashboard.start()  # first of all, so the page is there while the player still asks and waits
     try:

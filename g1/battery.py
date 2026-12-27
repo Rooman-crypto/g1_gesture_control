@@ -12,18 +12,20 @@ here ever stops or moves the robot.
 import threading
 import time
 
+from . import thresholds
 from .events import event
 
 TOPICS = ("rt/lf/bmsstate", "rt/bmsstate")  # the likely names
-SOC_LOW = 25   # %: "battery low": finish soon
-SOC_EMPTY = 15  # %: "almost empty": stop now
+# the warning levels: see thresholds.py (battery_low, battery_empty)
 
 
 def level(soc):
     """"ok", "low" or "empty" for a battery %, None when it isn't known."""
     if soc is None:
         return None
-    return "empty" if soc <= SOC_EMPTY else "low" if soc <= SOC_LOW else "ok"
+    if soc <= thresholds.get("battery_empty"):
+        return "empty"
+    return "low" if soc <= thresholds.get("battery_low") else "ok"
 
 
 WARNINGS = {

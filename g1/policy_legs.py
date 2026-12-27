@@ -28,6 +28,7 @@ import math
 import threading
 
 from .events import event
+from . import thresholds
 from .policy import (NUM_ACTIONS, POLICY_DT, TURN_MAX, FALLEN_TILT, projected_gravity, tilt_degrees,
                      imu_correction, correct_imu)
 
@@ -37,9 +38,8 @@ START_BLEND_SEC = 0.5  # s: the policy's targets blend in from the held pose thi
 HOLD_SEC = 1.0       # s: the move back to the default pose when the policy is stopped
 UPRIGHT_TILT = 15.0  # degrees: fallen (sim), it stands up again once this upright ...
 UPRIGHT_SEC = 2.0    # ... for this long
-ROBOT_TILT = 20.0    # degrees: the real robot tilting more = stop
-ROBOT_TURN_MAX = 0.3  # rad/s: the real robot turns at most this fast (half of training's)
-MAX_JOINT_SPEED = 20.0  # rad/s: a leg or waist joint faster than this = stop
+# real robot: the tilt that stops it, its fastest turn, and (sim too) the joint
+# speed that stops it: see thresholds.py (tilt_stop, turn_max, joint_speed_stop)
 TURN_SEC = 0.5       # s: a turn from the dashboard counts this long (the page resends it)
 TURN_LOG_STEP = 0.1  # rad/s: the turn command is logged (an event) when it changes this much
 YAW_SMOOTH = 0.01    # per control tick: how fast the shown turning speed follows the gyro (~0.2 s)
@@ -79,8 +79,8 @@ class PolicyLegs:
         self.dt = control_dt
         self.robot = robot
         self.every = max(1, round(POLICY_DT / control_dt))  # control ticks per policy step
-        self.turn_max = ROBOT_TURN_MAX if robot else TURN_MAX
-        self.max_tilt = ROBOT_TILT if robot else FALLEN_TILT
+        self.turn_max = thresholds.get("turn_max") if robot else TURN_MAX
+        self.max_tilt = thresholds.get("tilt_stop") if robot else FALLEN_TILT
         self.lock = threading.Lock()
         self.turn_value, self.turn_time = 0.0, -1e9
         self.request = None  # "start" or "stop", from another thread
@@ -165,7 +165,7 @@ class PolicyLegs:
 
         if self.state not in ("fallen", "tripped"):
             fast = max(range(NUM_ACTIONS), key=lambda i: abs(dq[i]))
-            if abs(dq[fast]) > MAX_JOINT_SPEED:
+            if abs(dq[fast]) > thresholds.get("joint_speed_stop"):
                 self._stop(f"{JOINTS[fast]} moving {abs(dq[fast]):.0f} rad/s")
             elif self.state == "policy" and self.tilt > self.max_tilt:
                 self._stop(f"tilted {self.tilt:.0f} degrees")

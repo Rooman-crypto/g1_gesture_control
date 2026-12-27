@@ -10,7 +10,7 @@ import os
 import threading
 import time
 
-from . import events
+from . import events, thresholds
 from .health import Rate
 from .stall import StallGuard
 
@@ -27,9 +27,7 @@ JOINT_NAMES = (
                                           "elbow", "wrist roll", "wrist pitch", "wrist yaw")]
 )
 
-TEMP_WARN = 65     # °C: print a warning (any motor)
-TEMP_STOP = 80     # °C: an arm motor this hot stops teleop ...
-TEMP_OK = 70       # °C: ... until all arm motors are below this again
+# temperatures: see thresholds.py (temp_warn, temp_stop)
 VOLT_WARN = 44.0   # V: battery low warning (motor supply voltage)
 STATUS_SEC = 10.0  # a status line this often
 LOG_SEC = 0.02     # a log row this often (50 per second)
@@ -188,18 +186,20 @@ class Monitor:
             return list(self.history)
 
     def _check(self, motors, temps, volt):
+        temp_warn, temp_stop = thresholds.get("temp_warn"), thresholds.get("temp_stop")
+        temp_ok = temp_stop - thresholds.TEMP_RESUME_BELOW
         for i, t in enumerate(temps):
-            if t >= TEMP_WARN and i not in self.warned_temp:
+            if t >= temp_warn and i not in self.warned_temp:
                 self.warned_temp.add(i)
                 self.warn(f"WARNING: {JOINT_NAMES[i]} is hot: {t}°C")
-            elif t < TEMP_WARN - 5:
+            elif t < temp_warn - 5:
                 self.warned_temp.discard(i)
         hottest_arm = max(ARM_MOTORS, key=lambda i: temps[i])
-        if not self.too_hot and temps[hottest_arm] >= TEMP_STOP:
+        if not self.too_hot and temps[hottest_arm] >= temp_stop:
             self.too_hot = True
             self.warn(f"TOO HOT: {JOINT_NAMES[hottest_arm]} {temps[hottest_arm]}°C - teleop stops "
-                      f"until the arms are below {TEMP_OK}°C")
-        elif self.too_hot and temps[hottest_arm] < TEMP_OK:
+                      f"until the arms are below {temp_ok}°C")
+        elif self.too_hot and temps[hottest_arm] < temp_ok:
             self.too_hot = False
             self.warn("Arm motors cooled down - teleop works again")
         for i, m in enumerate(motors):
