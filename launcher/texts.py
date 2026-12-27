@@ -26,6 +26,7 @@ TEXT = {
         "model": "Pose model",
         "host": "Player's IP (empty = automatic)",
         "mirror": "Mirror my movements",
+        "no-window": "No camera window",
         "browse": "Browse",
         "policy_files": "Policy files",
         "start_ROBOT": "Start robot",
@@ -73,6 +74,7 @@ TEXT = {
         "help_model": "How the camera finds your body: fast = lite, balanced = full, accurate = heavy (the slowest).\n--model",
         "help_host": "The IP of the computer running player.py. Empty = found by itself on the same network. Open dashboard uses it too.\n--host IP",
         "help_mirror": "The robot moves like your mirror image: your left arm moves its right arm.\n--mirror",
+        "help_no-window": "The camera runs only in its terminal, and the picture is on the dashboard. Type the keys in that terminal and press Enter: c = calibrate, q = quit. Untick to get a window too.\n--no-window",
     },
     "fi": {
         "title": "G1-käynnistin",
@@ -97,6 +99,7 @@ TEXT = {
         "model": "Asennontunnistusmalli",
         "host": "Playerin IP (tyhjä = auto)",
         "mirror": "Peilaa liikkeeni",
+        "no-window": "Ei kameraikkunaa",
         "browse": "Selaa",
         "policy_files": "Ohjausmallit",
         "start_ROBOT": "Käynnistä robotti",
@@ -144,6 +147,7 @@ TEXT = {
         "help_model": "Miten kamera tunnistaa kehosi: fast = lite, balanced = full, accurate = heavy (hitain).\n--model",
         "help_host": "player.py:tä ajavan tietokoneen IP. Tyhjä = löytyy itsestään samasta verkosta. Myös valvontasivun avaus käyttää sitä.\n--host IP",
         "help_mirror": "Robotti liikkuu kuin peilikuvasi: vasen kätesi liikuttaa sen oikeaa kättä.\n--mirror",
+        "help_no-window": "Kamera toimii vain päätteessään, ja kuva näkyy valvontasivulla. Kirjoita näppäimet siihen päätteeseen ja paina Enter: c = kalibroi, q = lopeta. Poista valinta, jos haluat myös ikkunan.\n--no-window",
     },
 }
 

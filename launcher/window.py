@@ -79,6 +79,7 @@ class LauncherWindow(tk.Tk):
                 ),
                 "host": ("", ttk.Entry, {}),
                 "mirror": (True, ttk.Checkbutton, {}),
+                "no-window": (True, ttk.Checkbutton, {}),
             },
             "LIMITS": {name: limit_field(name) for group in LIMIT_GROUPS.values() for name in group},
         }

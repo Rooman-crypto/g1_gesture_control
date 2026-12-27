@@ -47,8 +47,8 @@ Don't close the player's terminal window to stop it: that skips the soft stop.
 7. Press **START** on the remote. The policy balances now; a small step at the
    start is normal. Watch it stand for about 10 s before going on.
 8. Press **Start camera**. The operator stands with both arms down.
-9. First time with this operator or camera position: click the camera window,
-   press **c** and copy the 3 poses it asks for.
+9. First time with this operator or camera position: click the camera's terminal,
+   type **c**, press Enter and copy the 3 poses it asks for (also on the dashboard).
 10. Press **A** on the remote. The robot copies the operator's arms.
 
 ## During the demo
@@ -71,7 +71,7 @@ Don't close the player's terminal window to stop it: that skips the soft stop.
 1. Press **B** and wait until the arms are at rest.
 2. Tighten the rope until it carries the robot.
 3. Press **SELECT**.
-4. Close the camera with **q** in its window.
+4. Close the camera: type **q** in its terminal and press Enter.
 
 ## If something goes wrong
 
@@ -80,7 +80,7 @@ Don't close the player's terminal window to stop it: that skips the soft stop.
 | It shakes, keeps stepping or leans    | SELECT                                                                     |
 | It went soft by itself                | A safety limit stopped it; the terminal says which. Lift it, then start again from step 1 |
 | It drifts away from its place         | B. If the rope starts to pull: SELECT, lift it and start again             |
-| The arms don't follow                 | Press A. Check that the camera window shows the operator's arms            |
+| The arms don't follow                 | Press A. Check on the dashboard that the camera sees the operator's arms    |
 | One arm goes back to rest             | The camera lost it. Bring the whole arm into the picture                   |
 | An arm stops near the body            | The keep-out zone holds it. Move your arm away from your body              |
 | An arm went soft ("stuck")            | Move your arm to where the robot's arm is, or press "Stiffen again" on the dashboard |

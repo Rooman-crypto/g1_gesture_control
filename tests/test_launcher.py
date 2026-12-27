@@ -40,6 +40,10 @@ class LauncherCommandTests(unittest.TestCase):
         self.assertEqual(cmd[1:], ["camera.py", "teleop", "--camera", "1", "--width", "1280",
                                    "--height", "720", "--fps", "30", "--model", "lite"])
 
+    def test_camera_window_checkbox(self):
+        self.assertIn("--no-window", camera_commands({"no-window": True}))
+        self.assertNotIn("--no-window", camera_commands({"no-window": False}))
+
     def test_stop_without_a_player_says_so(self):
         with socket.socket() as s:  # a port nobody listens on
             s.bind(("127.0.0.1", 0))
