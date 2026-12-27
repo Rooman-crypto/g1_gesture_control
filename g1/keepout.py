@@ -55,7 +55,7 @@ BODIES = [
 TORSO = 16
 ARM_FIRST = {"L": 17, "R": 24}
 HAND_LENGTH = 0.16  # m: wrist (yaw joint) -> fingertips of the rubber hand
-THIGHS = {"L": (4, 5), "R": (10, 11)}  # hip yaw body -> knee body
+THIGHS = {"L": (3, 5), "R": (9, 11)}  # hip roll body -> knee body (the whole thigh)
 
 I3 = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
