@@ -48,7 +48,7 @@ import os
 
 from .landmarks import (VIS_MIN, NOSE, L_SHOULDER, R_SHOULDER, L_ELBOW, R_ELBOW,
                         L_WRIST, R_WRIST, L_HIP, R_HIP)
-from .vectors import sub, dot, cross, unit, rot_x, rot_y, rot_z, clamp, angle_diff
+from .vectors import sub, dot, cross, unit, rot_x, rot_y, rot_z, clamp, angle_diff, arm_diff
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder
 CALIB_PATH = os.path.join(HERE, "teleop_calibration.json")
@@ -125,7 +125,7 @@ def solve_angles(side, upper, fore, prev=None):
     # Arm straight out sideways: pitch only spins the arm around itself -> hold it.
     if prev is not None:
         w = clamp(math.cos(r_t) / SIDEWAYS_HOLD, 0.0, 1.0)
-        p = prev[0] + w * angle_diff(p, prev[0])
+        p = prev[0] + w * (p - prev[0])  # not wrapped, see arm_diff
 
     # Elbow: from the angle between upper arm and forearm.
     bend = math.acos(clamp(dot(upper, fore), -1.0, 1.0))  # 0 = straight
@@ -272,7 +272,7 @@ class Teleop:
             else:
                 # less sure keypoints move the arm less (a half hidden arm holds still)
                 sure = clamp((min(vis[el], vis[wr]) - VIS_MIN) / (VIS_GOOD - VIS_MIN), 0.0, 1.0)
-                raw = [q + sure * angle_diff(r, q) for q, r in zip(prev, raw)]
+                raw = [q + sure * d for q, d in zip(prev, arm_diff(raw, prev))]
                 new, self.speed[side] = one_euro(prev, self.speed[side], raw, dt)
             self.smoothed[side] = new
             calib = None if self.hand_mode else self.calib
@@ -373,7 +373,7 @@ def one_euro(prev, speed, raw, dt):
     The faster the arm moves, the higher the cutoff, so the less lag. All
     the arm's angles share one cutoff (from its fastest joint): each with
     its own, a slow joint would lag behind a fast one and bend the path."""
-    diffs = [angle_diff(r, q) for q, r in zip(prev, raw)]
+    diffs = arm_diff(raw, prev)
     k = smoothing_step(SPEED_HZ, dt)
     out_speed = [v + k * (d / dt - v) for v, d in zip(speed, diffs)]
     hz = STILL_HZ + SPEED_GAIN * max(map(abs, out_speed))

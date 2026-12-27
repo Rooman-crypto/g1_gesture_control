@@ -41,3 +41,10 @@ def clamp(v, lo, hi):
 def angle_diff(a, b):
     """a - b, wrapped to -pi..pi."""
     return (a - b + math.pi) % (2 * math.pi) - math.pi
+
+
+def arm_diff(new, old):
+    """new - old for an arm's [pitch, roll, yaw, elbow]. The pitch is not wrapped:
+    the shortest way round from an arm at the side to one overhead can go behind
+    the back, where the shoulder has a limit (and a person's arm can't go)."""
+    return [new[0] - old[0]] + [angle_diff(a, b) for a, b in zip(new[1:], old[1:])]

@@ -33,7 +33,7 @@ import os
 
 from .landmarks import (VIS_MIN, NOSE, L_SHOULDER, R_SHOULDER, L_ELBOW, R_ELBOW,
                         L_WRIST, R_WRIST, L_HIP, R_HIP)
-from .vectors import sub, dot, cross, unit, rot_x, rot_y, rot_z, clamp, angle_diff
+from .vectors import sub, dot, cross, unit, rot_x, rot_y, rot_z, clamp, angle_diff, arm_diff
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder
 CALIB_PATH = os.path.join(HERE, "teleop_calibration.json")
@@ -77,13 +77,13 @@ def solve_angles(side, upper, fore, prev=None):
 
     r_t = math.asin(clamp(v[1], -1.0, 1.0))  # roll, measured from the tilted frame
     p = math.atan2(-v[0], -v[2])
-    if p > 2.0:
-        p -= 2 * math.pi  # arm up and slightly back: use the -pi side (inside the limits)
+    if p > 1.6:  # above horizontal behind you: really overhead, leaning back a bit
+        p -= 2 * math.pi  # -> the way up in front
 
     # Arm straight out sideways: pitch only spins the arm around itself -> hold it.
     if prev is not None:
         w = clamp(math.cos(r_t) / SIDEWAYS_HOLD, 0.0, 1.0)
-        p = prev[0] + w * angle_diff(p, prev[0])
+        p = prev[0] + w * (p - prev[0])  # not wrapped, see arm_diff
 
     # Elbow: from the angle between upper arm and forearm.
     bend = math.acos(clamp(dot(upper, fore), -1.0, 1.0))  # 0 = straight
@@ -177,7 +177,7 @@ class Teleop:
             if prev is None:
                 new = raw
             else:
-                new = [q + k * angle_diff(r, q) for q, r in zip(prev, raw)]
+                new = [q + k * d for q, d in zip(prev, arm_diff(raw, prev))]
             self.smoothed[side] = new
             out[side] = limit(side, apply_calibration(self.calib, side, new))
 
