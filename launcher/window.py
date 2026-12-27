@@ -63,6 +63,7 @@ class LauncherWindow(tk.Tk):
                     ttk.Spinbox,
                     {"from_": 0.5, "to": 3.0, "increment": 0.1},
                 ),
+                "keepout": (True, ttk.Checkbutton, {}),
             },
             "CAMERA": {
                 "camera": (0, ttk.Spinbox, {"from_": 0, "to": 9, "increment": 1}),
@@ -424,6 +425,9 @@ class LauncherWindow(tk.Tk):
         state = "normal" if robot else "disabled"
         self.fields["iface"].config(state=state)
         self.fields["hanging"].config(state=state)
+        if robot:  # always on there: show it ticked
+            self.vars["keepout"].set(True)
+        self.fields["keepout"].config(state="disabled" if robot else "normal")
 
         # on the robot a policy only works in hanging mode
         policy_ok = not robot or self.vars["hanging"].get()

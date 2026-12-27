@@ -51,6 +51,9 @@ def player_commands(values):
         elif key == "hanging":
             if robot and value:
                 cmd += ["--hanging"]
+        elif key == "keepout":
+            if not robot and not value:  # on the real robot it's always on
+                cmd += ["--no-keepout"]
         elif key.replace("-", "_") in THRESHOLDS:
             if float(value) != THRESHOLDS[key.replace("-", "_")][0]:  # only the changed ones
                 cmd += [f"--{key}", value]

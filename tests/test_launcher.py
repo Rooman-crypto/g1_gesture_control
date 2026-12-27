@@ -28,6 +28,11 @@ class LauncherCommandTests(unittest.TestCase):
     def test_only_changed_thresholds_are_sent(self):
         self.assertEqual(player(**{"temp-stop": "85"})[-2:], ["--temp-stop", "85"])
 
+    def test_keepout_is_only_switched_off_in_the_sim(self):
+        self.assertNotIn("--no-keepout", player(keepout=True))
+        self.assertIn("--no-keepout", player(keepout=False))
+        self.assertNotIn("--no-keepout", player(mode="robot", keepout=False))
+
     def test_camera(self):
         cmd = camera_commands({"camera": "1", "resolution": "1280x720, 30 fps", "model": "fast",
                                "host": "", "mirror": False})
