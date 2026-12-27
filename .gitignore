@@ -13,6 +13,9 @@ logs/
 calibration.json
 teleop_calibration.json
 
+# Keep-out zone sizes, set on the dashboard
+keepout.json
+
 # Launcher: the settings of this computer
 launcher_local.json
 
