@@ -12,6 +12,7 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
 from .battery import Battery
+from .events import event
 from .inputs import start_inputs
 from .monitor import Monitor
 from .sim_poses import REST_POSE
@@ -188,7 +189,8 @@ def run_sim(args, dashboard):
 
     player = SimArms(start_q[ARM_START:], args.speed, rest)
     start_inputs(player, args.port, hand=args.hand)
-    dashboard.attach("sim", monitor, player, legs=legs)
+    stop = threading.Event()  # set by the dashboard's (or the launcher's) Stop button
+    dashboard.attach("sim", monitor, player, damp=stop.set, legs=legs)
 
     cmd = unitree_hg_msg_dds__LowCmd_()
     crc = CRC()
@@ -200,6 +202,9 @@ def run_sim(args, dashboard):
     try:
         while True:
             monitor.loop.tick()
+            if stop.is_set():
+                event("Stop pressed on the dashboard: the player ends")
+                break
             now = time.perf_counter()
             arms = player.step(now, block_reason(monitor, player))
             if legs is not None:

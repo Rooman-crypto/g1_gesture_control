@@ -189,7 +189,7 @@ class Dashboard:
             return {"ok": True, "message": "note saved in the log"}
         elif do == "damp" and self.damp is not None:
             self.damp()
-            message = "damping mode"
+            message = "stopping the player" if self.kind == "sim" else "damping mode"
         else:
             return {"ok": False, "message": f"unknown control {do!r}"}
         event(f"[dashboard] {message}")

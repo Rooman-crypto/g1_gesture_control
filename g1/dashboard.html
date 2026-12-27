@@ -193,7 +193,7 @@
   </section>
   <section class="pane" data-id="controls" data-title="Controls and remote teleop" data-w="4" data-h="12">
     <h2>Controls</h2>
-    <button id="damp" class="btn danger" hidden>DAMPING MODE (stop)</button>
+    <button id="damp" class="btn danger" hidden>DAMPING MODE (stop) - click twice</button>
     <div id="stuck" class="stuck" hidden>
       <span id="stucktext"></span>
       <button id="stiffen" class="btn">Stiffen again</button>
@@ -1162,11 +1162,14 @@ function buildControls() {
   };
   $("damp").hidden = !info.can_damp;
   // Click twice within 3 s. No confirm() box: a browser may block those, and the click silently did nothing.
-  const damp = $("damp"), dampText = damp.textContent;
+  // In the sim it just ends the player (there's nothing to damp).
+  const damp = $("damp"), sim = info.kind === "sim";
+  const dampText = sim ? "STOP THE PLAYER - click twice" : damp.textContent;
+  damp.textContent = dampText;
   let armed = null;
   damp.onclick = () => {
     if (armed === null) {
-      damp.textContent = "CLICK AGAIN: damping mode, ends the player";
+      damp.textContent = sim ? "CLICK AGAIN: ends the player" : "CLICK AGAIN: damping mode, ends the player";
       armed = setTimeout(() => { damp.textContent = dampText; armed = null; }, 3000);
       return;
     }
