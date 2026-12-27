@@ -2,7 +2,8 @@
 
 Webcam teleoperation and gestures for the Unitree G1.
 
-See also: [gestures and hand signs](docs/gestures.md)
+- [Operating guide](docs/operating.md): start, control and stop the robot, step by step
+- [Gestures and hand signs](docs/gestures.md)
 
 ## Install
 
@@ -18,16 +19,9 @@ pip install onnxruntime numpy                 # only for --policy
 ## Launcher
 
 ```bash
-python launcher.py                 # starts the player and the camera (needs tkinter)
+python launcher.py                 # starts the player and the camera, with presets
+                                   #   (Ubuntu: sudo apt install python3-tk)
 ```
-
-1. Hang the robot, feet off the ground. Choose the preset, press **Start robot**
-   and answer the questions in its terminal.
-2. With a policy: when the terminal says "legs ready", lower the robot onto its
-   feet and press START on the remote. The rope stays on the whole time.
-3. Press **Start camera**, stand with your arms down and press A on the remote:
-   the robot copies your arms.
-4. To end: press B, take the weight with the rope, then press SELECT.
 
 ## Player
 
