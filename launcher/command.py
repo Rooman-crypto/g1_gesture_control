@@ -54,6 +54,9 @@ def player_commands(values):
         elif key == "keepout":
             if not value:
                 cmd += ["--no-keepout"]
+        elif key == "hand":
+            if value:
+                cmd += ["--hand"]
         elif key.replace("-", "_") in THRESHOLDS:
             if float(value) != THRESHOLDS[key.replace("-", "_")][0]:  # only the changed ones
                 cmd += [f"--{key}", value]

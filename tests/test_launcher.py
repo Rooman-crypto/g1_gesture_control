@@ -34,6 +34,10 @@ class LauncherCommandTests(unittest.TestCase):
         self.assertIn("--no-keepout", player(mode="robot", keepout=False))
         self.assertIn("--no-keepout", player(mode="robot", hanging=False, keepout=False))
 
+    def test_hand_mode_checkbox(self):
+        self.assertEqual(player(hand=True)[-1], "--hand")
+        self.assertNotIn("--hand", player(hand=False))
+
     def test_camera(self):
         cmd = camera_commands({"camera": "1", "resolution": "1280x720, 30 fps", "model": "fast",
                                "host": "", "mirror": False})

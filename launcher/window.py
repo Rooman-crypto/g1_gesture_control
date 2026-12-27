@@ -64,6 +64,7 @@ class LauncherWindow(tk.Tk):
                     {"from_": 0.5, "to": 3.0, "increment": 0.1},
                 ),
                 "keepout": (True, ttk.Checkbutton, {}),
+                "hand": (False, ttk.Checkbutton, {}),
             },
             "CAMERA": {
                 "camera": (0, ttk.Spinbox, {"from_": 0, "to": 9, "increment": 1}),
