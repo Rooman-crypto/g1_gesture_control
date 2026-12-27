@@ -63,6 +63,8 @@ def parse_args():
     parser.add_argument("--fps", type=int, default=60, help="camera frames per second")
     parser.add_argument("--no-video", action="store_true",
                         help="don't send the window's picture to the player (for its dashboard)")
+    parser.add_argument("--details", action="store_true",
+                        help="write all the numbers on the picture (fps, angles, gestures)")
     parser.add_argument("--no-window", action="store_true",
                         help="no window, for a computer without a screen or over ssh "
                              "(the keys work in the terminal)")
@@ -80,10 +82,12 @@ def fmt_angles(a):
     return "--" if a is None else " ".join(f"{math.degrees(v):+4.0f}" for v in a)
 
 
-def draw_screen(frame, lm, f, raw, top_text, top_color, lines):
-    """Mirror the picture and write everything on it (lines = small text below the top)."""
+def draw_screen(frame, top_text, top_color, lines, details=None):
+    """Mirror the picture and write on it: the mode, and lines = small text below it.
+    details (--details) = (lm, f, raw): also the wrists' names and the gesture numbers."""
     frame = cv2.flip(frame, 1)  # mirror for display, like a mirror
     h, w = frame.shape[:2]
+    lm, f, raw = details or (None, None, None)
     if lm is not None:  # label the wrists so you can check which is "R" and "L"
         for i, name in ((R_WRIST, "R"), (L_WRIST, "L")):
             if lm[i].visibility > VIS_MIN:
@@ -133,9 +137,9 @@ def main():
         cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
         cv2.resizeWindow(WINDOW, int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
                          int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
-    else:
-        print("Keys: c = calibrate, q = quit" + (", x = delete calibration" if teleop_mode else "")
-              + ("" if sys.platform == "win32" else " (then Enter)"))
+    print(f"Keys in the {where}: c = calibrate, q = quit"
+          + (", x = delete calibration" if teleop_mode else "") + (", f = fullscreen" if window else "")
+          + ("" if window or sys.platform == "win32" else " (then Enter)"))
     fullscreen = False
 
     finder = PoseFinder(args.model)
@@ -216,9 +220,15 @@ def main():
         info = (f"camera {camera.fps:.0f} fps | processed {finder.fps:.0f} fps | "
                 f"{args.model} model {finder.detect_ms:.0f} ms{hint}")
         color = (0, 165, 255) if calib_text else (0, 255, 0) if teleop_mode else (0, 255, 255)
-        lines = [f"{player_text} | {info}", f"{status} | c = calibrate, f = fullscreen, q = quit"] + extra
+        if args.details:
+            lines = [f"{player_text} | {info}", status] + extra
+        else:  # only what needs you
+            lines = [] if address else [player_text]
+            if teleop_mode and not hand_mode and not tele.calib and calibrator is None:
+                lines.append("not calibrated: press c")
         if window or video is not None:
-            shown = draw_screen(frame, lm, f, raw, top_text, color, lines)
+            shown = draw_screen(frame, top_text, color, lines,
+                                (lm, f, raw) if args.details else None)
         if window:
             cv2.imshow(WINDOW, shown)
         if video is not None:
