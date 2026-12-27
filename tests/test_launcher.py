@@ -1,6 +1,8 @@
 import unittest
 
-from launcher.command import camera_commands, player_commands
+import socket
+
+from launcher.command import camera_commands, player_commands, stop_player
 
 FORM = {"mode": "sim", "hanging": True, "iface": "enp4s0", "policy": "", "imu-pitch": "3.0",
         "speed": "1.5", "temp-stop": "80", "turn-max": "0.3"}
@@ -31,6 +33,12 @@ class LauncherCommandTests(unittest.TestCase):
                                "host": "", "mirror": False})
         self.assertEqual(cmd[1:], ["camera.py", "teleop", "--camera", "1", "--width", "1280",
                                    "--height", "720", "--fps", "30", "--model", "lite"])
+
+    def test_stop_without_a_player_says_so(self):
+        with socket.socket() as s:  # a port nobody listens on
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        self.assertEqual(stop_player(port), (False, "unreachable"))
 
 
 if __name__ == "__main__":

@@ -1,9 +1,12 @@
 """Turns the form's values into commands and starts them. No tkinter here."""
 
+import json
 import shlex
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from g1.thresholds import THRESHOLDS
@@ -75,6 +78,22 @@ def camera_commands(values):
         else:
             cmd += [f"--{key}", value]
     return cmd
+
+
+def stop_player(port):
+    """Ask the player on this computer to stop, like the dashboard's stop button:
+    hanging = damping mode, sim = it just ends. Never kills it (that would skip
+    the damping). Returns (sent, the player's answer or why it failed)."""
+    request = urllib.request.Request(
+        f"http://localhost:{port}/api/control", data=json.dumps({"do": "damp"}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as answer:
+            reply = json.load(answer)
+    except (OSError, ValueError):  # not running, no dashboard, or no answer
+        return False, "unreachable"
+    return bool(reply.get("ok")), str(reply.get("message", ""))
 
 
 def start(cmd):

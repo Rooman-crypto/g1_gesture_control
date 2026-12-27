@@ -14,6 +14,7 @@ from launcher.command import (
     player_commands,
     policy_used,
     start,
+    stop_player,
 )
 from launcher.local import LOCAL_FIELDS, load_local, save_local
 from launcher.presets import load_presets, save_presets
@@ -157,9 +158,17 @@ class LauncherWindow(tk.Tk):
 
         last = len(arguments) + 1
         card.rowconfigure(last, weight=1)  # both Start buttons at the bottom of their cards
-        submit_btn = ttk.Button(card, style="Start.TButton", command=start_function)
-        submit_btn.grid(row=last, column=0, columnspan=3, sticky="sew", pady=px((14, 0)))
+        buttons = ttk.Frame(card, style="Inner.TFrame")
+        buttons.grid(row=last, column=0, columnspan=3, sticky="sew", pady=px((14, 0)))
+        buttons.columnconfigure(0, weight=1)
+        submit_btn = ttk.Button(buttons, style="Start.TButton", command=start_function)
+        submit_btn.grid(row=0, column=0, sticky="ew")
         self.translated.append((submit_btn, f"start_{section}"))
+        if section == "ROBOT":
+            self.stop_btn = ttk.Button(buttons, style="Stop.TButton", command=self.stop_robot)
+            self.stop_btn.grid(row=0, column=1, sticky="ew", padx=px((8, 0)))
+            self.stop_armed = None  # the timer of the first click, while waiting for the second
+            self.translated.append((self.stop_btn, "stop_ROBOT"))
 
     def build_limits(self):
         """The safety thresholds, folded away until "Show" is pressed."""
@@ -344,6 +353,30 @@ class LauncherWindow(tk.Tk):
             )
             return
         self.run(player_commands(values), values)
+
+    def stop_robot(self):
+        """Two clicks within 3 s, like on the dashboard: one stray click doesn't stop the show."""
+        if self.stop_armed is None:
+            self.stop_btn.config(text=self.text("stop_again"))
+            self.stop_armed = self.after(3000, self.disarm_stop)
+            return
+        self.disarm_stop()
+        sent, answer = stop_player(DASHBOARD_PORT)
+        if sent:
+            self.stop_btn.config(text=self.text("stop_sent"))
+            self.after(3000, lambda: self.stop_btn.config(text=self.text("stop_ROBOT")))
+        elif answer == "unreachable":
+            messagebox.showerror(self.text("title"), self.text("stop_unreachable"))
+        elif answer.startswith("not running yet"):
+            messagebox.showerror(self.text("title"), self.text("stop_not_ready"))
+        else:  # standing mode: Unitree's controller has the legs, there's no stop request
+            messagebox.showerror(self.text("title"), self.text("stop_no_button"))
+
+    def disarm_stop(self):
+        if self.stop_armed is not None:
+            self.after_cancel(self.stop_armed)
+            self.stop_armed = None
+        self.stop_btn.config(text=self.text("stop_ROBOT"))
 
     def check_limits(self, values):
         """The same check the player makes, so a mistake shows here, not in its terminal."""

@@ -29,6 +29,8 @@ DIM = "#8b93a5"
 OFF = "#4d5566"  # text of greyed out fields
 BLUE = "#5b9cf5"
 BLUE_HOVER = "#7db1f8"
+RED = "#ec5f67"
+RED_HOVER = "#f2868c"
 
 SCALE = 1.0  # screen pixels per design pixel: 1.25 at 125% display scaling
 
@@ -140,7 +142,7 @@ def make_shapes(root, style):
         shape(name, box(normal, border, outside),
               ("disabled", box(CARD, LINE, outside)),
               ("active", box(hover, border, outside)),
-              ("focus", box(normal, TEXT if normal == BLUE else BLUE, outside)))
+              ("focus", box(normal, TEXT if normal in (BLUE, RED) else BLUE, outside)))
 
     def arrow(name, points):
         style.element_create(name, "image", picture(root, 14, stroke=points, stroke_color=DIM),
@@ -155,6 +157,7 @@ def make_shapes(root, style):
     button("Round.button", BUTTON, BUTTON_HOVER, BORDER)
     button("Footer.button", BUTTON, BUTTON_HOVER, BORDER, BG)
     button("Start.button", BLUE, BLUE_HOVER, BLUE)
+    button("Stop.button", RED, RED_HOVER, RED)
     shape("Choice.button", box(CARD, CARD),  # invisible until chosen
           ("selected", box(BUTTON, BLUE)), ("active", box(BUTTON_HOVER, BORDER)),
           ("focus", box(CARD, BLUE)))
@@ -191,6 +194,7 @@ def make_layouts(style):
     style.layout("TButton", button("Round.button"))
     style.layout("Footer.TButton", button("Footer.button"))
     style.layout("Start.TButton", button("Start.button"))
+    style.layout("Stop.TButton", button("Stop.button"))
     style.layout("Choice.TRadiobutton", button("Choice.button"))
     style.layout("TCheckbutton", [("Round.indicator", {"side": "left", "sticky": ""})])
 
@@ -226,6 +230,7 @@ def apply_style(root):
     look("TButton", CARD, foreground=TEXT, font=normal, padding=px((12, 6)), anchor="center")
     look("Footer.TButton", BG)
     look("Start.TButton", CARD, foreground=BG, font=(family, 11, "bold"), padding=px((12, 9)))
+    look("Stop.TButton", CARD, foreground=BG, font=(family, 11, "bold"), padding=px((12, 9)))
     look("Choice.TRadiobutton", CARD, foreground=DIM, font=normal, padding=px((10, 5)))
     style.map("Choice.TRadiobutton", foreground=[("selected", TEXT), ("active", TEXT)])
     for field in ("TEntry", "TCombobox", "TSpinbox"):
