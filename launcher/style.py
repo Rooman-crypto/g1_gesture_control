@@ -218,6 +218,8 @@ def apply_style(root):
     look("Card.TFrame", BG)
     look("TLabel", CARD, foreground=TEXT, font=normal)
     look("Dim.TLabel", CARD, foreground=DIM, font=normal)
+    look("Help.TLabel", CARD, foreground=DIM, font=(family, 9, "bold"))
+    look("Inner.TFrame", CARD)
     look("Title.TLabel", CARD, foreground=TEXT, font=(family, 12, "bold"))
     look("Section.TLabel", CARD, foreground=DIM, font=(family, 9, "bold"))
     look("TCheckbutton", CARD)

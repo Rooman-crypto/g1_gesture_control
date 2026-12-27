@@ -16,6 +16,7 @@ from launcher.local import LOCAL_FIELDS, load_local, save_local
 from launcher.presets import load_presets, save_presets
 from launcher.style import LINE, apply_style, px, use_real_pixels
 from launcher.texts import LANGUAGES, t
+from launcher.tooltip import HelpMark
 
 DASHBOARD_PORT = 8080  # the player's default --dashboard port
 POLICIES_DIR = PROJECT_DIR / "policies"
@@ -136,8 +137,13 @@ class LauncherWindow(tk.Tk):
 
         arguments = self.defaults[section]
         for row, (name, (default, widget, options)) in enumerate(arguments.items(), start=1):
-            label = ttk.Label(card)
-            label.grid(row=row, column=0, sticky="w", padx=px((0, 14)), pady=px(5))
+            name_box = ttk.Frame(card, style="Inner.TFrame")
+            name_box.grid(row=row, column=0, sticky="w", padx=px((0, 14)), pady=px(5))
+            label = ttk.Label(name_box)
+            label.grid(row=0, column=0)
+            HelpMark(name_box, lambda n=name: self.text(f"help_{n}")).grid(
+                row=0, column=1, padx=px((5, 0))
+            )
             self.translated.append((label, name))
             self.build_argument_widget(card, row, name, default, widget, options)
 
