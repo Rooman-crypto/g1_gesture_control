@@ -14,7 +14,7 @@ from launcher.command import (
 )
 from launcher.local import LOCAL_FIELDS, load_local, save_local
 from launcher.presets import load_presets, save_presets
-from launcher.style import LINE, apply_style
+from launcher.style import LINE, apply_style, px, use_real_pixels
 from launcher.texts import LANGUAGES, t
 
 DASHBOARD_PORT = 8080  # the player's default --dashboard port
@@ -23,6 +23,7 @@ POLICIES_DIR = PROJECT_DIR / "policies"
 
 class LauncherWindow(tk.Tk):
     def __init__(self):
+        use_real_pixels()  # before the window exists
         super().__init__()
 
         # name: (default value, widget, the widget's own settings)
@@ -76,7 +77,7 @@ class LauncherWindow(tk.Tk):
         self.build_card("ROBOT", 0, self.start_robot)
         self.build_card("CAMERA", 1, self.start_camera)
         dashboard_btn = ttk.Button(self, style="Footer.TButton", command=self.open_dashboard)
-        dashboard_btn.grid(row=3, column=0, columnspan=2, sticky="ew", padx=14, pady=(0, 14))
+        dashboard_btn.grid(row=3, column=0, columnspan=2, sticky="ew", padx=px(14), pady=px((0, 14)))
         self.translated.append((dashboard_btn, "open_dashboard"))
 
         self.vars["mode"].trace_add("write", self.mode_changed)
@@ -89,9 +90,9 @@ class LauncherWindow(tk.Tk):
     # --- building the window ---
 
     def build_header(self):
-        header = ttk.Frame(self, style="Header.TFrame", padding=(16, 10))
+        header = ttk.Frame(self, style="Header.TFrame", padding=px((16, 10)))
         header.grid(row=0, column=0, columnspan=2, sticky="ew")
-        tk.Frame(self, bg=LINE, height=1).grid(row=1, column=0, columnspan=2, sticky="ew")
+        tk.Frame(self, bg=LINE, height=px(1)).grid(row=1, column=0, columnspan=2, sticky="ew")
         header.columnconfigure(1, weight=1)  # the empty space between title and presets
 
         title = ttk.Label(header, style="Title.TLabel")
@@ -108,14 +109,14 @@ class LauncherWindow(tk.Tk):
         for column, name in enumerate(LANGUAGES):  # one button each, the chosen one is lit
             ttk.Radiobutton(
                 languages, text=name, value=name, variable=self.language, style="Choice.TRadiobutton"
-            ).grid(row=0, column=column, padx=(4, 0))
+            ).grid(row=0, column=column, padx=px((4, 0)))
 
         title.grid(row=0, column=0, sticky="w")
-        preset_label.grid(row=0, column=2, padx=(24, 8))
+        preset_label.grid(row=0, column=2, padx=px((24, 8)))
         self.preset_box.grid(row=0, column=3)
-        save_btn.grid(row=0, column=4, padx=(8, 0))
-        delete_btn.grid(row=0, column=5, padx=(8, 0))
-        languages.grid(row=0, column=6, padx=(20, 0))
+        save_btn.grid(row=0, column=4, padx=px((8, 0)))
+        delete_btn.grid(row=0, column=5, padx=px((8, 0)))
+        languages.grid(row=0, column=6, padx=px((20, 0)))
         self.translated += [
             (title, "title"),
             (preset_label, "preset"),
@@ -124,26 +125,26 @@ class LauncherWindow(tk.Tk):
         ]
 
     def build_card(self, section, column, start_function):
-        card = ttk.Frame(self, style="Card.TFrame", padding=16)
-        card.grid(row=2, column=column, sticky="nsew", pady=14,
-                  padx=(14, 6) if column == 0 else (6, 14))
+        card = ttk.Frame(self, style="Card.TFrame", padding=px(16))
+        card.grid(row=2, column=column, sticky="nsew", pady=px(14),
+                  padx=px((14, 6) if column == 0 else (6, 14)))
         card.columnconfigure(1, weight=1)
 
         section_label = ttk.Label(card, style="Section.TLabel")
-        section_label.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        section_label.grid(row=0, column=0, columnspan=3, sticky="w", pady=px((0, 8)))
         self.translated.append((section_label, section))
 
         arguments = self.defaults[section]
         for row, (name, (default, widget, options)) in enumerate(arguments.items(), start=1):
             label = ttk.Label(card)
-            label.grid(row=row, column=0, sticky="w", padx=(0, 14), pady=5)
+            label.grid(row=row, column=0, sticky="w", padx=px((0, 14)), pady=px(5))
             self.translated.append((label, name))
             self.build_argument_widget(card, row, name, default, widget, options)
 
         last = len(arguments) + 1
         card.rowconfigure(last, weight=1)  # both Start buttons at the bottom of their cards
         submit_btn = ttk.Button(card, style="Start.TButton", command=start_function)
-        submit_btn.grid(row=last, column=0, columnspan=3, sticky="sew", pady=(14, 0))
+        submit_btn.grid(row=last, column=0, columnspan=3, sticky="sew", pady=px((14, 0)))
         self.translated.append((submit_btn, f"start_{section}"))
 
     def build_argument_widget(self, card, row, name, default, widget, options):
@@ -154,13 +155,13 @@ class LauncherWindow(tk.Tk):
             var = tk.StringVar(value=default)
             field = ttk.Entry(card, textvariable=var, width=12)
             self.browse_btn = ttk.Button(card, command=lambda: self.browse(var))
-            self.browse_btn.grid(row=row, column=2, padx=(8, 0))
+            self.browse_btn.grid(row=row, column=2, padx=px((8, 0)))
             self.translated.append((self.browse_btn, "browse"))
         else:  # Combobox, Entry or Spinbox
             var = tk.StringVar(value=default)
             field = widget(card, textvariable=var, width=17, **options)
 
-        field.grid(row=row, column=1, columnspan=1 if widget == "file" else 2, sticky="ew", pady=5)
+        field.grid(row=row, column=1, columnspan=1 if widget == "file" else 2, sticky="ew", pady=px(5))
         self.vars[name] = var
         self.fields[name] = field
 

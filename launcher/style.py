@@ -3,11 +3,16 @@
 ttk can't round corners, so the shapes are pictures drawn here. ttk keeps their
 corners and fills the rest by REPEATING the picture's middle: a small middle
 means thousands of copies and a slow window, so the boxes are made large (a
-widget smaller than the picture just uses a part of it) and not see-through."""
+widget smaller than the picture just uses a part of it) and not see-through.
+
+Sharpness: Windows stretches the picture of an app that doesn't say it handles
+display scaling (125%, 150%...), which blurs everything. use_real_pixels() says
+so, and every size here is multiplied by SCALE to stay as big as before."""
 
 import base64
 import math
 import struct
+import sys
 import tkinter as tk
 import zlib
 from tkinter import font, ttk
@@ -25,6 +30,25 @@ OFF = "#4d5566"  # text of greyed out fields
 BLUE = "#5b9cf5"
 BLUE_HOVER = "#7db1f8"
 
+SCALE = 1.0  # screen pixels per design pixel: 1.25 at 125% display scaling
+
+
+def use_real_pixels():
+    """Call before the window is made: Windows then doesn't blur it."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except (AttributeError, OSError):  # older Windows: it stays a bit blurry
+            pass
+
+
+def px(value):
+    """A size in design pixels (or a tuple of them) -> screen pixels."""
+    if isinstance(value, tuple):
+        return tuple(px(v) for v in value)
+    return round(value * SCALE)
+
 
 def rgb(color):
     return [int(color[i:i + 2], 16) for i in (1, 3, 5)]
@@ -40,6 +64,8 @@ def line_distance(x, y, x1, y1, x2, y2):
 def picture(root, size, radius=0, fill=None, border=None, stroke=(), stroke_color=TEXT):
     """A rounded box (if there's a fill) and a line through the `stroke` points,
     with smooth edges and a transparent background."""
+    size, radius = px(size), radius * SCALE
+    stroke = [(x * SCALE, y * SCALE) for x, y in stroke]
     rows = b""
     for j in range(size):
         rows += b"\0"
@@ -55,7 +81,7 @@ def picture(root, size, radius=0, fill=None, border=None, stroke=(), stroke_colo
                 color = [b + inside * (f - b) for f, b in zip(rgb(fill), rgb(border or fill))]
             if stroke:
                 near = min(line_distance(x, y, *a, *b) for a, b in zip(stroke, stroke[1:]))
-                ink = max(0.0, min(1.0, 1.4 - near))
+                ink = max(0.0, min(1.0, 1.4 * SCALE - near))
                 color = [c + ink * (s - c) for c, s in zip(color, rgb(stroke_color))] if fill \
                     else rgb(stroke_color)
                 alpha = max(alpha, ink)
@@ -67,6 +93,7 @@ def picture(root, size, radius=0, fill=None, border=None, stroke=(), stroke_colo
 def box_picture(root, width, height, radius, fill, border, outside):
     """A large rounded box with a 1 pixel border; the corners show `outside`,
     the parent's colour. Only the corners are worked out pixel by pixel."""
+    width, height, radius = px(width), px(height), radius * SCALE
     def pixel(x, y):  # distances from the nearest corner's sides
         edge = math.hypot(max(radius - x, 0), max(radius - y, 0)) - radius
         if x >= radius or y >= radius:
@@ -76,7 +103,7 @@ def box_picture(root, width, height, radius, fill, border, outside):
         return bytes(round(o + cover * (b + inside * (f - b) - o))
                      for f, b, o in zip(rgb(fill), rgb(border), rgb(outside)))
 
-    corner = radius + 2
+    corner = math.ceil(radius) + 2
     rows = []
     for j in range(corner):
         left = [pixel(i + 0.5, j + 0.5) for i in range(corner)]
@@ -106,8 +133,8 @@ def make_shapes(root, style):
 
     def shape(name, *pictures, padding=0):
         # width, height: the smallest size; without them a widget can't be smaller than its picture
-        style.element_create(name, "image", *pictures, border=9, width=18, height=18,
-                             padding=padding, sticky="nsew")
+        style.element_create(name, "image", *pictures, border=px(9), width=px(18), height=px(18),
+                             padding=px(padding), sticky="nsew")
 
     def button(name, normal, hover, border, outside=CARD):
         shape(name, box(normal, border, outside),
@@ -122,9 +149,9 @@ def make_shapes(root, style):
                              sticky="")
 
     style.element_create("Card.box", "image", box_picture(root, 600, 600, 10, CARD, LINE, BG),
-                         border=12, width=24, height=24, sticky="nsew")
+                         border=px(12), width=px(24), height=px(24), sticky="nsew")
     shape("Round.field", box(FIELD, BORDER), ("disabled", box(CARD, LINE)),
-          ("focus", box(FIELD, BLUE)), padding=(0, 2, 7, 2))
+          ("focus", box(FIELD, BLUE)), padding=px((0, 2, 7, 2)))
     button("Round.button", BUTTON, BUTTON_HOVER, BORDER)
     button("Footer.button", BUTTON, BUTTON_HOVER, BORDER, BG)
     button("Start.button", BLUE, BLUE_HOVER, BLUE)
@@ -169,6 +196,8 @@ def make_layouts(style):
 
 
 def apply_style(root):
+    global SCALE
+    SCALE = root.winfo_fpixels("1i") / 96  # 96 dots per inch = 100% scaling
     root.style_images = []
     root.configure(bg=BG)
     family = font.nametofont("TkDefaultFont").actual("family")  # the computer's own font
@@ -192,13 +221,13 @@ def apply_style(root):
     look("Title.TLabel", CARD, foreground=TEXT, font=(family, 12, "bold"))
     look("Section.TLabel", CARD, foreground=DIM, font=(family, 9, "bold"))
     look("TCheckbutton", CARD)
-    look("TButton", CARD, foreground=TEXT, font=normal, padding=(12, 6), anchor="center")
+    look("TButton", CARD, foreground=TEXT, font=normal, padding=px((12, 6)), anchor="center")
     look("Footer.TButton", BG)
-    look("Start.TButton", CARD, foreground=BG, font=(family, 11, "bold"), padding=(12, 9))
-    look("Choice.TRadiobutton", CARD, foreground=DIM, font=normal, padding=(10, 5))
+    look("Start.TButton", CARD, foreground=BG, font=(family, 11, "bold"), padding=px((12, 9)))
+    look("Choice.TRadiobutton", CARD, foreground=DIM, font=normal, padding=px((10, 5)))
     style.map("Choice.TRadiobutton", foreground=[("selected", TEXT), ("active", TEXT)])
     for field in ("TEntry", "TCombobox", "TSpinbox"):
-        look(field, CARD, foreground=TEXT, insertcolor=TEXT, padding=(9, 5, 4, 5),
+        look(field, CARD, foreground=TEXT, insertcolor=TEXT, padding=px((9, 5, 4, 5)),
              selectbackground=BLUE, selectforeground=BG)
         # a list to pick from isn't text to edit: no highlight on the picked value
         style.map(field, selectbackground=[("readonly", FIELD), ("disabled", CARD)],
